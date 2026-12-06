@@ -57,6 +57,12 @@ val syncPython by tasks.registering(Sync::class) {
 }
 tasks.named("preBuild") { dependsOn(syncPython) }
 
+// Задачи Chaquopy читают build/pySrc — им нужна явная связь с синхронизацией,
+// иначе Gradle 8 ругается на implicit dependency.
+tasks.matching { it.name.contains("PythonSources") }.configureEach {
+    dependsOn(syncPython)
+}
+
 android {
     namespace = "ru.cardinal.mobile"
     compileSdk = 34
