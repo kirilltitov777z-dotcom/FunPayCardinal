@@ -13,6 +13,7 @@ import android.util.Log
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import ru.cardinal.mobile.MainActivity
+import ru.cardinal.mobile.R
 
 /**
  * Движок Кардинала: внутри этого процесса крутится Python — HTTP-сервер
@@ -82,7 +83,7 @@ class EngineService : Service() {
         )
 
         val notification: Notification = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sync)
+            .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("Cardinal работает")
             .setContentText("Сервер и бот живут в фоне — остановите во вкладке «Статус»")
             .setContentIntent(openApp)
