@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -55,6 +56,7 @@ private fun tsText(ts: Long): String =
  * в движке (app/tgbridge.py), поэтому второй поллинг нигде не конфликтует.
  * Режим «В приложении» / «В Telegram» — на выбор.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TgScreen(api: CardinalApi) {
     val context = LocalContext.current
