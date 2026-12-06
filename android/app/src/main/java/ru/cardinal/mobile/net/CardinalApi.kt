@@ -141,7 +141,7 @@ class CardinalApi(serverUrl: String) {
      * Колбэк вызывается на потоке чтения — публиковать в UI нужно через Handler.
      */
     fun stream(onEvent: (String, JSONArray) -> Unit, onStatus: (JSONObject) -> Unit, onEnd: () -> Unit): () -> Unit {
-        @Volatile var closed = false
+        val closed = java.util.concurrent.atomic.AtomicBoolean(false)
         var conn: HttpURLConnection? = null
         val thread = Thread {
             try {
@@ -150,7 +150,7 @@ class CardinalApi(serverUrl: String) {
                 val reader = BufferedReader(InputStreamReader(conn!!.inputStream, Charsets.UTF_8))
                 var event = ""
                 val data = StringBuilder()
-                while (!closed) {
+                while (!closed.get()) {
                     val line = reader.readLine() ?: break
                     when {
                         line.startsWith("event:") -> event = line.substring(5).trim()
@@ -178,7 +178,7 @@ class CardinalApi(serverUrl: String) {
                 // обрыв соединения — молча, экран сам переподключится
             } finally {
                 runCatching { conn?.disconnect() }
-                if (!closed) onEnd()
+                if (!closed.get()) onEnd()
             }
         }.apply {
             isDaemon = true
@@ -186,7 +186,7 @@ class CardinalApi(serverUrl: String) {
         }
 
         return {
-            closed = true
+            closed.set(true)
             thread.interrupt()
             runCatching { conn?.disconnect() }
         }

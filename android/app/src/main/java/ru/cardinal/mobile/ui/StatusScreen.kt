@@ -226,13 +226,14 @@ fun StatusScreen(
         // ---------------------------------------------------------- //
         //  Система
         // ---------------------------------------------------------- //
-        if (sys != null && sys.length() > 0) {
+        val sysInfo = sys
+        if (sysInfo != null && sysInfo.length() > 0) {
             CardSection(title = "Система", subtitle = "Где крутится Кардинал") {
-                sys.optString("cpuText").takeIf { it.isNotBlank() }?.let { KeyValue("Загрузка CPU", it) }
-                sys.optString("memText").takeIf { it.isNotBlank() }?.let { KeyValue("Память", it) }
-                sys.opt("cores")?.takeIf { !it.toString().isNullOrBlank() && it.toString() != "null" }
+                sysInfo.optString("cpuText").takeIf { it.isNotBlank() }?.let { KeyValue("Загрузка CPU", it) }
+                sysInfo.optString("memText").takeIf { it.isNotBlank() }?.let { KeyValue("Память", it) }
+                sysInfo.opt("cores")?.takeIf { !it.toString().isNullOrBlank() && it.toString() != "null" }
                     ?.let { KeyValue("Ядер", it.toString()) }
-                sys.optString("loadText").takeIf { it.isNotBlank() }?.let { KeyValue("Load average", it) }
+                sysInfo.optString("loadText").takeIf { it.isNotBlank() }?.let { KeyValue("Load average", it) }
             }
         }
 
