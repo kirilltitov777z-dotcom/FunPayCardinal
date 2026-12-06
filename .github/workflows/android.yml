@@ -1,0 +1,68 @@
+name: Сборка Android APK
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+jobs:
+  apk:
+    name: Собрать Cardinal Mobile
+    runs-on: ubuntu-latest
+    steps:
+      - name: Клонировать
+        uses: actions/checkout@v4
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Gradle 8.7
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.7"
+
+      - name: Разовый ключ подписи
+        run: |
+          keytool -genkeypair \
+            -keystore release.jks -alias cardinal \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass cardinal -keypass cardinal \
+            -dname "CN=Cardinal Mobile, O=Cardinal" > /dev/null 2>&1
+          echo "ключ готов"
+
+      - name: Собрать release APK
+        working-directory: android
+        env:
+          CARDINAL_KEYSTORE: ${{ github.workspace }}/release.jks
+          CARDINAL_KEYSTORE_PASS: cardinal
+          CARDINAL_KEY_ALIAS: cardinal
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Проверить, что APK цел
+        run: |
+          APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -1)
+          test -n "$APK" || { echo "APK не найден"; exit 1; }
+          SIZE=$(stat -c%s "$APK")
+          echo "APK: $APK ($SIZE байт)"
+          test "$SIZE" -gt 500000 || { echo "APK подозрительно маленький"; exit 1; }
+          cp "$APK" CardinalMobile.apk
+
+      - name: Отдать APK артефактом
+        uses: actions/upload-artifact@v4
+        with:
+          name: CardinalMobile
+          path: CardinalMobile.apk
+          retention-days: 30

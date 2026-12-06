@@ -18,3 +18,11 @@ test.py
 *.pyo
 .pytest_cache/
 *.egg-info/
+
+# Android
+/android/.gradle/
+/android/app/build/
+/android/build/
+/android/local.properties
+*.jks
+*.keystore

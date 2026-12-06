@@ -1,0 +1,109 @@
+package ru.cardinal.mobile
+
+import android.content.Context
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import ru.cardinal.mobile.net.CardinalApi
+import ru.cardinal.mobile.ui.CardinalTheme
+import ru.cardinal.mobile.ui.ChatsScreen
+import ru.cardinal.mobile.ui.ConfigScreen
+import ru.cardinal.mobile.ui.LogsScreen
+import ru.cardinal.mobile.ui.StatusScreen
+
+private const val PREFS = "cardinal"
+private const val KEY_SERVER = "server_url"
+private const val DEFAULT_SERVER = "http://127.0.0.1:8765"
+
+private enum class Tab(val title: String, val icon: ImageVector) {
+    STATUS("Статус", Icons.Filled.Dashboard),
+    CONFIG("Конфиг", Icons.Filled.Tune),
+    LOGS("Журнал", Icons.Filled.Terminal),
+    CHATS("Чаты", Icons.Filled.Chat),
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val savedUrl = prefs.getString(KEY_SERVER, DEFAULT_SERVER) ?: DEFAULT_SERVER
+        val api = CardinalApi(savedUrl)
+
+        setContent {
+            CardinalTheme {
+                AppShell(
+                    api = api,
+                    initialUrl = savedUrl,
+                    onUrlChange = { url ->
+                        prefs.edit().putString(KEY_SERVER, url).apply()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppShell(
+    api: CardinalApi,
+    initialUrl: String,
+    onUrlChange: (String) -> Unit,
+) {
+    var tab by remember { mutableStateOf(Tab.STATUS) }
+    var serverUrl by remember { mutableStateOf(initialUrl) }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            NavigationBar {
+                Tab.entries.forEach { item ->
+                    NavigationBarItem(
+                        selected = tab == item,
+                        onClick = { tab = item },
+                        icon = { Icon(item.icon, contentDescription = item.title) },
+                        label = { Text(item.title) },
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        Crossfade(targetState = tab, modifier = Modifier.padding(padding)) { current ->
+            when (current) {
+                Tab.STATUS -> StatusScreen(
+                    api = api,
+                    serverUrl = serverUrl,
+                    onServerUrlChange = { url ->
+                        api.setServer(url)
+                        serverUrl = url
+                        onUrlChange(url)
+                    },
+                )
+
+                Tab.CONFIG -> ConfigScreen(api)
+                Tab.LOGS -> LogsScreen(api)
+                Tab.CHATS -> ChatsScreen(api)
+            }
+        }
+    }
+}
