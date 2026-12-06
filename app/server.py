@@ -196,6 +196,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(_json({"raw": self.ctx.config.read_raw()}))
             if path == "/api/sys":
                 return self._send(_json(self._sysinfo()))
+            if path == "/api/tg":
+                from . import tgbridge
+                return self._send(_json(tgbridge.describe()))
+            if path == "/api/tg/messages":
+                from . import tgbridge
+                since = int(parse_qs(url.query).get("since", ["0"])[0] or 0)
+                bridge = tgbridge.current()
+                return self._send(_json(bridge.messages(since) if bridge
+                                        else {"items": [], "seq": 0}))
             if path == "/api/events":
                 return self._stream()
             if _CHAT_ID.match(path) and path.endswith("/messages"):
@@ -226,6 +235,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/config/reload":
                 self.ctx.reset_fp()
                 return self._send(_json({"ok": True}))
+            if path == "/api/tg/send":
+                from . import tgbridge
+                bridge = tgbridge.current()
+                if bridge is None:
+                    return self._send(_json({
+                        "error": "Telegram выключен в конфиге или бот не запущен"}, 409))
+                payload = self._body()
+                message = bridge.send(str(payload.get("text", "")))
+                return self._send(_json({"ok": True, "message": message}))
 
             match = _CHAT_ID.match(path)
             if match and path.endswith("/messages"):
@@ -367,11 +385,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(host: str = "127.0.0.1", port: int = 8765, cwd: str | None = None,
-          config_path: str | None = None) -> ThreadingHTTPServer:
+          config_path: str | None = None, autostart_bot: bool = False) -> ThreadingHTTPServer:
     cwd = cwd or os.getcwd()
     ctx = AppContext(cwd=cwd, config_path=config_path or os.path.join(cwd, "configs", "_main.cfg"))
 
     handler = type("BoundHandler", (Handler,), {"ctx": ctx})
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
+    if autostart_bot:
+        # Android: флаг «бот запущен» переживает перезапуск движка.
+        ctx.bot.start()
     return server

@@ -1,7 +1,61 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("com.chaquo.python")
 }
+
+// ---------------------------------------------------------------------- //
+//  Исходники Python для Chaquopy
+//
+//  Chaquopy читает код из srcDir; в корне репозиторита лежит мусор, который
+//  в APK не нужен (.git, venv, тесты) и данные, которые не должны попадать
+//  в сборку (configs/ — с токенами). Поэтому перед любой задачей сборки
+//  копируем в сборочный каталог только нужное.
+// ---------------------------------------------------------------------- //
+val repoRoot = rootDir.parentFile
+val pyExcludes = listOf(
+    ".git/**",
+    "android/**",
+    "venv/**",
+    "**/__pycache__/**",
+    "*.pyc",
+    "tests/**",
+    ".github/**",
+    "logs/**",
+    "storage/**",
+    "configs/**",
+    "delete.json",
+    "Dockerfile",
+    "docker-compose.yml",
+    ".dockerignore",
+    ".gitignore",
+    "Cardinal.ico",
+    "*.service",
+    "Setup.bat",
+    "Start.bat",
+    "install-fpc.sh",
+    "install-fpc-termux.sh",
+    "TERMUX.md",
+    "README.md",
+    "requirements-optional.txt",
+    "requirements-termux.txt",
+    "*.apk",
+    "*.zip",
+    "*.jar",
+)
+
+// На время конфигурации — чтобы Chaquopy уже видел исходники.
+copy {
+    from(repoRoot) { exclude(pyExcludes) }
+    into(file("build/pySrc"))
+}
+
+// И задачей — чтобы пересборка после `clean` тоже была полной.
+val syncPython by tasks.registering(Sync::class) {
+    from(repoRoot) { exclude(pyExcludes) }
+    into(file("build/pySrc"))
+}
+tasks.named("preBuild") { dependsOn(syncPython) }
 
 android {
     namespace = "ru.cardinal.mobile"
@@ -11,8 +65,13 @@ android {
         applicationId = "ru.cardinal.mobile"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
+
+        // Python — нативная часть Chaquopy: собираем под современные телефоны.
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     signingConfigs {
@@ -51,6 +110,29 @@ android {
 
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.14"
+    }
+}
+
+// ---------------------------------------------------------------------- //
+//  Chaquopy: Python 3.10 + зависимости Кардинала внутри APK
+// ---------------------------------------------------------------------- //
+chaquopy {
+    defaultConfig {
+        version = "3.10"
+        pip {
+            install("beautifulsoup4>=4.11.1")
+            install("colorama>=0.4.6")
+            install("requests==2.28.1")
+            install("pytelegrambotapi==4.15.2")
+            install("requests_toolbelt==0.10.1")
+            install("bcrypt>=4.2.0")
+            install("pysocks>=1.7.1")
+        }
+    }
+    sourceSets {
+        getByName("main") {
+            srcDir("build/pySrc")
+        }
     }
 }
 

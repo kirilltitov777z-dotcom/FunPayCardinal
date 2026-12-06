@@ -133,6 +133,18 @@ class CardinalApi(serverUrl: String) {
         request("POST", "/api/chats/$id/messages", JSONObject().put("text", text))
 
     // ------------------------------------------------------------------ //
+    //  Telegram: чат с ботом внутри приложения
+    // ------------------------------------------------------------------ //
+
+    suspend fun tgInfo(): JSONObject = request("GET", "/api/tg")
+
+    suspend fun tgMessages(since: Long = 0L): JSONObject =
+        request("GET", "/api/tg/messages?since=$since")
+
+    suspend fun tgSend(text: String): JSONObject =
+        request("POST", "/api/tg/send", JSONObject().put("text", text))
+
+    // ------------------------------------------------------------------ //
     //  SSE /api/events — статус бота и журнал вживую
     // ------------------------------------------------------------------ //
 

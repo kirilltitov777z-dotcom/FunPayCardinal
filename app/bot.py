@@ -13,7 +13,10 @@
 
 from __future__ import annotations
 
+import glob
+import logging
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -25,6 +28,39 @@ __all__ = ["BotProcess"]
 
 # Сколько последних строк журнала храним в памяти.
 LOG_LIMIT = 1000
+
+# Версия Кардинала (дублирует VERSION из main.py: main.py на Android
+# импортировать нельзя — он при загрузке делает chdir и интерактивный сетап).
+FPC_VERSION = "0.1.18"
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# Плейсхолдеры цвета вида $YELLOW / $RESET: в консоли их подменяет colorama,
+# в памяти приложения они только мешают.
+_COLOR_TOKEN = re.compile(r"\$(RESET|[A-Z][A-Z0-9_]*)")
+
+
+def _clean(text: str) -> str:
+    return _COLOR_TOKEN.sub("", _ANSI.sub("", text))
+
+
+def _is_mobile() -> bool:
+    """Android: бот живёт потоком внутри процесса приложения."""
+    return os.environ.get("FPC_MOBILE") == "1"
+
+
+class _BufferHandler(logging.Handler):
+    """Переливает записи логгера в кольцевой буфер журнала приложения."""
+
+    def __init__(self, bot: "BotProcess"):
+        super().__init__(level=logging.INFO)
+        self._bot = bot
+
+    def emit(self, record: logging.LogRecord) -> None:  # noqa: D102
+        try:
+            level = "err" if record.levelno >= logging.ERROR else "out"
+            self._bot._append(level, _clean(record.getMessage()))
+        except Exception:  # noqa: BLE001 - журнал не должен ронять бота
+            pass
 
 
 class BotProcess:
@@ -41,6 +77,11 @@ class BotProcess:
         self._reader: threading.Thread | None = None
         self._wanted = False          # хотим ли мы, чтобы бот работал
         self._started_at: float | None = None
+        self._thread: threading.Thread | None = None   # Android: бот-поток
+        self._cardinal = None                          # Android: экземпляр Cardinal
+        self._log_handler: _BufferHandler | None = None
+        if _is_mobile():
+            self._seed_logs_from_file()
 
     # ------------------------------------------------------------------ #
     #  Состояние
@@ -49,11 +90,15 @@ class BotProcess:
     @property
     def running(self) -> bool:
         with self._lock:
+            if _is_mobile():
+                return self._thread is not None and self._thread.is_alive()
             return self._proc is not None and self._proc.poll() is None
 
     @property
     def pid(self) -> int | None:
         with self._lock:
+            if _is_mobile():
+                return os.getpid() if self.running else None
             return self._proc.pid if self._proc and self._proc.poll() is None else None
 
     @property
@@ -65,6 +110,17 @@ class BotProcess:
 
     def status(self) -> dict:
         with self._lock:
+            if _is_mobile():
+                alive = self._thread is not None and self._thread.is_alive()
+                return {
+                    "running": alive,
+                    "pid": os.getpid() if alive else None,
+                    "exitCode": None,
+                    "uptime": max(0.0, time.time() - self._started_at)
+                    if (alive and self._started_at) else 0.0,
+                    "logSeq": self._seq,
+                    "wanted": self._wanted,
+                }
             proc = self._proc
             code = proc.poll() if proc else None
             return {
@@ -83,6 +139,8 @@ class BotProcess:
     def start(self) -> dict:
         """Запускает бота. Если уже работает — просто возвращает статус."""
         with self._lock:
+            if _is_mobile():
+                return self._start_thread()
             if self._proc is not None and self._proc.poll() is None:
                 return self.status()
 
@@ -113,6 +171,13 @@ class BotProcess:
     def stop(self, timeout: float = 10.0) -> dict:
         """Останавливает бота: SIGTERM, по необходимости — SIGKILL."""
         with self._lock:
+            if _is_mobile():
+                # Потоки в Python не убиваются: честную остановку на Android
+                # выполняет приложение — убивает процесс движка и поднимает
+                # его заново без бота (см. EngineController.recycle).
+                self._wanted = False
+                self._append("bot", "Остановка на Android — через приложение (перезапуск движка)")
+                return self.status()
             self._wanted = False
             proc = self._proc
             if proc is None or proc.poll() is not None:
@@ -149,6 +214,79 @@ class BotProcess:
         self.stop()
         time.sleep(0.3)
         return self.start()
+
+    # ------------------------------------------------------------------ #
+    #  Android: бот потоком внутри процесса приложения
+    # ------------------------------------------------------------------ #
+
+    def _start_thread(self) -> dict:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return self.status()
+            self._wanted = True
+            self._attach_log_handler()
+            self._started_at = time.time()
+            self._thread = threading.Thread(target=self._run_mobile, daemon=True, name="fpc-bot")
+            self._append("bot", "Бот запущен")
+            self._thread.start()
+            return self.status()
+
+    def _attach_log_handler(self) -> None:
+        if self._log_handler is None:
+            self._log_handler = _BufferHandler(self)
+            logging.getLogger().addHandler(self._log_handler)
+
+    def _seed_logs_from_file(self) -> None:
+        """После перезапуска движка журнал в памяти пуст — достраиваем из файла."""
+        try:
+            files = [
+                p for p in glob.glob(os.path.join(self._cwd, "logs", "*"))
+                if os.path.isfile(p)
+            ]
+            files.sort(key=os.path.getmtime, reverse=True)
+            for path in files:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    lines = fh.readlines()[-150:]
+                lines = [l for l in (_clean(l).rstrip("\n") for l in lines) if l]
+                if lines:
+                    for line in lines:
+                        self._append("out", line)
+                    break
+        except Exception:  # noqa: BLE001 - история не должна ломать запуск
+            pass
+
+    def _run_mobile(self) -> None:
+        """Цикл Кардинала в отдельном потоке: конфиги -> init() -> run()."""
+        try:
+            self._append("bot", "Загружаю конфиги…")
+            from Utils import config_loader as cfg_loader
+            from cardinal import Cardinal
+            from locales.localizer import Localizer
+
+            main_cfg = cfg_loader.load_main_config("configs/_main.cfg")
+            Localizer(main_cfg["Other"]["language"])
+            ar_cfg = cfg_loader.load_auto_response_config("configs/auto_response.cfg")
+            raw_ar = cfg_loader.load_raw_auto_response_config("configs/auto_response.cfg")
+            ad_cfg = cfg_loader.load_auto_delivery_config("configs/auto_delivery.cfg")
+        except Exception as exc:  # noqa: BLE001
+            self._append("err", f"Конфиг не загрузился: {exc}")
+            logging.getLogger("bot").debug("TRACEBACK", exc_info=True)
+            return
+
+        try:
+            cardinal = Cardinal(main_cfg, ad_cfg, ar_cfg, raw_ar, FPC_VERSION).init()
+            self._cardinal = cardinal
+            try:
+                from app import tgbridge
+                tgbridge.attach(cardinal)
+            except Exception:  # noqa: BLE001 - мост не должен ронять бота
+                logging.getLogger("tgbridge").debug("TRACEBACK", exc_info=True)
+            self._append("bot", "Кардинал запущен")
+            cardinal.run()
+            self._append("bot", "Бот завершился")
+        except Exception as exc:  # noqa: BLE001
+            self._append("err", f"Ошибка бота: {exc}")
+            logging.getLogger("bot").error("Бот упал: %s", exc, exc_info=True)
 
     # ------------------------------------------------------------------ #
     #  Журнал

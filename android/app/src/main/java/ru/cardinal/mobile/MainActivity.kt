@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
@@ -24,12 +25,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import ru.cardinal.mobile.engine.EngineController
 import ru.cardinal.mobile.net.CardinalApi
 import ru.cardinal.mobile.ui.CardinalTheme
 import ru.cardinal.mobile.ui.ChatsScreen
 import ru.cardinal.mobile.ui.ConfigScreen
 import ru.cardinal.mobile.ui.LogsScreen
 import ru.cardinal.mobile.ui.StatusScreen
+import ru.cardinal.mobile.ui.TgScreen
 
 private const val PREFS = "cardinal"
 private const val KEY_SERVER = "server_url"
@@ -40,6 +43,7 @@ private enum class Tab(val title: String, val icon: ImageVector) {
     CONFIG("Конфиг", Icons.Filled.Tune),
     LOGS("Журнал", Icons.Filled.Terminal),
     CHATS("Чаты", Icons.Filled.Chat),
+    TG("Telegram", Icons.Filled.Send),
 }
 
 class MainActivity : ComponentActivity() {
@@ -49,6 +53,8 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val savedUrl = prefs.getString(KEY_SERVER, DEFAULT_SERVER) ?: DEFAULT_SERVER
         val api = CardinalApi(savedUrl)
+        // Движок (Python-сервер + бот) поднимаем сразу: сервер — основа всего UI.
+        EngineController(this).ensureStarted()
 
         setContent {
             CardinalTheme {
@@ -72,6 +78,8 @@ private fun AppShell(
 ) {
     var tab by remember { mutableStateOf(Tab.STATUS) }
     var serverUrl by remember { mutableStateOf(initialUrl) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val engine = remember { EngineController(context.applicationContext) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -98,11 +106,13 @@ private fun AppShell(
                         serverUrl = url
                         onUrlChange(url)
                     },
+                    engine = engine,
                 )
 
                 Tab.CONFIG -> ConfigScreen(api)
                 Tab.LOGS -> LogsScreen(api)
                 Tab.CHATS -> ChatsScreen(api)
+                Tab.TG -> TgScreen(api)
             }
         }
     }

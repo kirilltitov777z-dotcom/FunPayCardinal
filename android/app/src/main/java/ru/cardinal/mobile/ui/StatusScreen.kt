@@ -25,8 +25,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import ru.cardinal.mobile.engine.EngineController
 import ru.cardinal.mobile.net.ApiException
 import ru.cardinal.mobile.net.CardinalApi
 
@@ -45,6 +47,7 @@ fun StatusScreen(
     api: CardinalApi,
     serverUrl: String,
     onServerUrlChange: (String) -> Unit,
+    engine: EngineController,
 ) {
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<JSONObject?>(null) }
@@ -53,8 +56,8 @@ fun StatusScreen(
     var busy by remember { mutableStateOf(false) }
     var urlField by remember { mutableStateOf(serverUrl) }
 
-    suspend fun refresh() {
-        busy = true
+    suspend fun refresh(silent: Boolean = false) {
+        if (!silent) busy = true
         error = null
         try {
             status = api.status()
@@ -70,12 +73,37 @@ fun StatusScreen(
         refresh()
     }
 
+    // Движок перезапускается после «Стоп»/«Рестарт» — держим статус живым.
+    LaunchedEffect(serverUrl) {
+        while (true) {
+            delay(3000)
+            if (!busy) refresh(silent = true)
+        }
+    }
+
     fun act(name: String) {
         scope.launch {
             busy = true
             error = null
             try {
-                api.bot(name)
+                when (name) {
+                    "stop", "restart" -> {
+                        // Честная остановка: убиваем процесс движка
+                        // (все потоки бота умирают) и поднимаем его заново.
+                        engine.recycle(wanted = name == "restart")
+                        delay(2500)
+                    }
+
+                    else -> {
+                        engine.noteWanted(true)
+                        if (engine.isRunning()) {
+                            api.bot("start")
+                        } else {
+                            engine.ensureStarted()
+                            delay(2500)
+                        }
+                    }
+                }
                 refresh()
             } catch (e: Exception) {
                 error = e.message ?: "ошибка"
@@ -100,7 +128,7 @@ fun StatusScreen(
         // ---------------------------------------------------------- //
         CardSection(
             title = "Сервер",
-            subtitle = "Адрес HTTP-сервера Кардинала (запускается в Termux)",
+            subtitle = "HTTP-сервер Кардинала — крутится внутри приложения, без Termux",
             trailing = {
                 when {
                     error != null -> StatusPill("нет связи", ErrRed)
@@ -110,6 +138,10 @@ fun StatusScreen(
                 }
             },
         ) {
+            engine.enginePid()?.let { pid ->
+                KeyValue("Процесс движка", "PID $pid")
+                Spacer(Modifier.height(6.dp))
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = urlField,

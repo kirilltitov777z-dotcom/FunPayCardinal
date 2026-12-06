@@ -891,7 +891,12 @@ class Cardinal(object):
                 logger.warning("Произошла ошибка при изменении бота Telegram.")
                 logger.debug("TRACEBACK", exc_info=True)
 
-            Thread(target=self.telegram.run, daemon=True).start()
+            if os.environ.get("FPC_MOBILE") == "1":
+                # На Android поллинг берёт на себя app/tgbridge.py: один поток
+                # в том же процессе кормит TeleBot и наполняет чат в приложении.
+                logger.info("Поллинг Telegram выполняет мост приложения (app/tgbridge).")
+            else:
+                Thread(target=self.telegram.run, daemon=True).start()
 
         self.__init_account()
         self.runner = FunPayAPI.Runner(self.account, self.old_mode_enabled)
