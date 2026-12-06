@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Движок живёт в фоне, пока вы сами его не остановите. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="true"
@@ -24,10 +28,11 @@
         </activity>
 
         <!-- Движок Кардинала: Python-сервер и бот в отдельном процессе,
-             чтобы «Стоп» честно убивал все потоки бота. -->
+             foreground-сервис — работает, пока приложение закрыто. -->
         <service
             android:name=".engine.EngineService"
             android:exported="false"
+            android:foregroundServiceType="dataSync"
             android:process=":engine" />
     </application>
 </manifest>

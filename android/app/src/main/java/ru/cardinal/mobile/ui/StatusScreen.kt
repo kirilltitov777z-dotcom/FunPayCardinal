@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -29,7 +30,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import ru.cardinal.mobile.engine.EngineController
-import ru.cardinal.mobile.net.ApiException
 import ru.cardinal.mobile.net.CardinalApi
 
 private fun uptimeText(seconds: Double): String {
@@ -42,6 +42,10 @@ private fun uptimeText(seconds: Double): String {
     else "%d с".format(s)
 }
 
+/**
+ * Главный экран: сервер, бот, аккаунт, система. Всё компактно —
+ * одна карточка на блок, минимум воздуха, понятные подписи.
+ */
 @Composable
 fun StatusScreen(
     api: CardinalApi,
@@ -55,6 +59,7 @@ fun StatusScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var urlField by remember { mutableStateOf(serverUrl) }
+    var showUrl by remember { mutableStateOf(false) }
 
     suspend fun refresh(silent: Boolean = false) {
         if (!silent) busy = true
@@ -116,61 +121,75 @@ fun StatusScreen(
     val account = status?.optJSONObject("account")
     val configExists = status?.optBoolean("configExists") ?: false
     val running = bot?.optBoolean("running") ?: false
+    val engineAlive = engine.isRunning()
 
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 24.dp),
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
     ) {
         // ---------------------------------------------------------- //
-        //  Сервер
+        //  Движок + сервер
         // ---------------------------------------------------------- //
         CardSection(
-            title = "Сервер",
-            subtitle = "HTTP-сервер Кардинала — крутится внутри приложения, без Termux",
+            title = "Движок",
+            subtitle = if (engineAlive) "Работает в фоне — не закрывается с приложением"
+            else "Не запущен — откройте приложение",
             trailing = {
                 when {
-                    error != null -> StatusPill("нет связи", ErrRed)
-                    status != null -> StatusPill("онлайн", OkGreen)
-                    busy -> StatusPill("проверка…", MaterialTheme.colorScheme.primary)
-                    else -> StatusPill("—", MaterialTheme.colorScheme.outline)
+                    error != null && !engineAlive -> StatusPill("нет связи", ErrRed)
+                    engineAlive -> StatusPill("живой", OkGreen)
+                    else -> StatusPill("выключен", MaterialTheme.colorScheme.outline)
                 }
             },
         ) {
-            engine.enginePid()?.let { pid ->
-                KeyValue("Процесс движка", "PID $pid")
-                Spacer(Modifier.height(6.dp))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = urlField,
-                    onValueChange = { urlField = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    label = { Text("URL") },
-                    placeholder = { Text("http://127.0.0.1:8765") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            engine.enginePid()?.let { pid -> KeyValue("Процесс", "PID $pid") }
+            if (configExists) KeyValue("Конфиг", "configs/_main.cfg") else {
+                Text(
+                    "Конфиг не создан — заполните его во вкладке «Настройки»",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
                 )
-                Spacer(Modifier.width(8.dp))
-                AccentButton("ОК", enabled = !busy) {
-                    val normalized = urlField.trim().ifBlank { serverUrl }
-                    if (normalized != serverUrl) {
-                        api.setServer(normalized)
-                        onServerUrlChange(normalized)
-                    } else {
-                        scope.launch { refresh() }
-                    }
-                }
             }
 
             error?.let {
+                Spacer(Modifier.height(6.dp))
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AccentButton(
+                    if (engineAlive) "Перезапустить движок" else "Запустить движок",
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                ) { act(if (engineAlive) "restart" else "start") }
+                GhostButton("Адрес", enabled = !busy) { showUrl = !showUrl }
+            }
+
+            if (showUrl) {
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = urlField,
+                        onValueChange = { urlField = it },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        label = { Text("URL сервера") },
+                        placeholder = { Text("http://127.0.0.1:8765") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    AccentButton("ОК", enabled = !busy) {
+                        val normalized = urlField.trim().ifBlank { serverUrl }
+                        if (normalized != serverUrl) {
+                            api.setServer(normalized)
+                            onServerUrlChange(normalized)
+                        } else {
+                            scope.launch { refresh() }
+                        }
+                    }
+                }
             }
         }
 
@@ -179,7 +198,6 @@ fun StatusScreen(
         // ---------------------------------------------------------- //
         CardSection(
             title = "Бот",
-            subtitle = if (configExists) "Конфиг на месте" else "Конфиг не создан — откройте вкладку «Конфиг»",
             trailing = {
                 when {
                     running -> StatusPill("работает", OkGreen)
@@ -194,12 +212,8 @@ fun StatusScreen(
                     "Аптайм",
                     if (running) uptimeText(bot.optDouble("uptime", 0.0)) else "—",
                 )
-                if (!running && bot.has("exitCode") && !bot.isNull("exitCode")) {
-                    KeyValue("Код выхода", bot.opt("exitCode").toString())
-                }
-                Spacer(Modifier.height(10.dp))
             }
-
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AccentButton("Запустить", enabled = !busy && !running, modifier = Modifier.weight(1f)) { act("start") }
                 GhostButton("Стоп", enabled = !busy && running, modifier = Modifier.weight(1f)) { act("stop") }
@@ -213,7 +227,7 @@ fun StatusScreen(
         val username = account?.optString("username").orEmpty()
         CardSection(
             title = "Аккаунт FunPay",
-            subtitle = if (username.isBlank()) "Подключите аккаунт, чтобы открыть чаты" else null,
+            subtitle = if (username.isBlank()) "Нужен для чатов и автовыдачи" else null,
             trailing = {
                 when {
                     username.isNotBlank() -> StatusPill("подключён", OkGreen)
@@ -225,11 +239,12 @@ fun StatusScreen(
                 KeyValue("Имя", username)
                 account?.optLong("id", 0L)?.takeIf { it > 0 }?.let { KeyValue("ID", it.toString()) }
                 if (account?.optBoolean("banned") == true) {
-                    Spacer(Modifier.height(6.dp))
-                    Text("Аккаунт заблокирован", color = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Аккаунт заблокирован", color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall)
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AccentButton(
                     if (username.isBlank()) "Подключить" else "Переподключить",
@@ -260,21 +275,22 @@ fun StatusScreen(
         // ---------------------------------------------------------- //
         val sysInfo = sys
         if (sysInfo != null && sysInfo.length() > 0) {
-            CardSection(title = "Система", subtitle = "Где крутится Кардинал") {
-                sysInfo.optString("cpuText").takeIf { it.isNotBlank() }?.let { KeyValue("Загрузка CPU", it) }
+            CardSection(title = "Система") {
+                sysInfo.optString("cpuText").takeIf { it.isNotBlank() }?.let { KeyValue("CPU", it) }
                 sysInfo.optString("memText").takeIf { it.isNotBlank() }?.let { KeyValue("Память", it) }
                 sysInfo.opt("cores")?.takeIf { !it.toString().isNullOrBlank() && it.toString() != "null" }
                     ?.let { KeyValue("Ядер", it.toString()) }
-                sysInfo.optString("loadText").takeIf { it.isNotBlank() }?.let { KeyValue("Load average", it) }
+                sysInfo.optString("loadText").takeIf { it.isNotBlank() }?.let { KeyValue("Load", it) }
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
-            "Cardinal Mobile · клиент к FunPayCardinal",
+            "Cardinal Mobile · клиент FunPayCardinal",
             modifier = Modifier.padding(horizontal = 16.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Spacer(Modifier.height(12.dp))
     }
 }

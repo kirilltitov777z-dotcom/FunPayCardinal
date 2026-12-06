@@ -1,21 +1,26 @@
 package ru.cardinal.mobile
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import ru.cardinal.mobile.engine.EngineController
 import ru.cardinal.mobile.net.CardinalApi
 import ru.cardinal.mobile.ui.CardinalTheme
@@ -40,21 +46,27 @@ private const val DEFAULT_SERVER = "http://127.0.0.1:8765"
 
 private enum class Tab(val title: String, val icon: ImageVector) {
     STATUS("Статус", Icons.Filled.Dashboard),
-    CONFIG("Конфиг", Icons.Filled.Tune),
+    CONFIG("Настройки", Icons.Filled.Tune),
     LOGS("Журнал", Icons.Filled.Terminal),
-    CHATS("Чаты", Icons.Filled.Chat),
-    TG("Telegram", Icons.Filled.Send),
+    CHATS("Чаты", Icons.AutoMirrored.Filled.Chat),
+    TG("Telegram", Icons.AutoMirrored.Filled.Send),
 }
 
 class MainActivity : ComponentActivity() {
+
+    private val notifPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* без уведомлений тоже работаем */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val savedUrl = prefs.getString(KEY_SERVER, DEFAULT_SERVER) ?: DEFAULT_SERVER
         val api = CardinalApi(savedUrl)
-        // Движок (Python-сервер + бот) поднимаем сразу: сервер — основа всего UI.
+        // Движок (Python-сервер + бот) поднимаем сразу: foreground-сервис
+        // переживает закрытие приложения, пока вы сами его не остановите.
         EngineController(this).ensureStarted()
+        askNotificationPermission()
 
         setContent {
             CardinalTheme {
@@ -66,6 +78,14 @@ class MainActivity : ComponentActivity() {
                     },
                 )
             }
+        }
+    }
+
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 }
@@ -84,13 +104,19 @@ private fun AppShell(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            NavigationBar {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surface,
+                tonalElevation = 3.dp,
+            ) {
                 Tab.entries.forEach { item ->
                     NavigationBarItem(
                         selected = tab == item,
                         onClick = { tab = item },
                         icon = { Icon(item.icon, contentDescription = item.title) },
-                        label = { Text(item.title) },
+                        label = { Text(item.title, style = MaterialTheme.typography.labelSmall) },
+                        colors = NavigationBarItemDefaults.colors(
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        ),
                     )
                 }
             }

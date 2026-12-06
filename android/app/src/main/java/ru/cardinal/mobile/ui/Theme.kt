@@ -2,7 +2,9 @@ package ru.cardinal.mobile.ui
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -12,12 +14,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /*
- * Стиль Fluent: акцент Windows Blue, светлый фон #F3F3F3, тёмный #202020,
- * карточки с мягкой тенью и скруглением 12 — микс Fluent-палитры
- * и Material 3 компоновки.
+ * Material 3: Material You (динамические цвета из обоев) на Android 12+,
+ * ниже — фирменная палитра. Формы — классические M3-скругления.
  */
 
 val FluentAccent = Color(0xFF0067C0)
@@ -60,11 +62,22 @@ private val DarkColors = darkColorScheme(
     error = Color(0xFFFFB4AB),
 )
 
+// M3-формы: от мелких чипов до больших карточек-секций.
+private val AppShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(24.dp),
+)
+
 private val AppTypography = Typography(
-    titleLarge = Typography().titleLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 22.sp),
-    titleMedium = Typography().titleMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 16.sp),
-    bodyMedium = Typography().bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+    titleLarge = Typography().titleLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 20.sp),
+    titleMedium = Typography().titleMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
+    bodyMedium = Typography().bodyMedium.copy(fontSize = 14.sp, lineHeight = 19.sp),
+    bodySmall = Typography().bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
     labelMedium = Typography().labelMedium.copy(fontWeight = FontWeight.Medium, fontSize = 13.sp),
+    labelSmall = Typography().labelSmall.copy(fontWeight = FontWeight.Medium, fontSize = 11.sp),
 )
 
 @Composable
@@ -72,7 +85,7 @@ fun CardinalTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     val context = LocalContext.current
     // Material You: на Android 12+ палитра берётся из обоев пользователя,
-    // ниже — родная Fluent-палитра приложения.
+    // ниже — родная палитра приложения.
     val colors = when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -83,6 +96,7 @@ fun CardinalTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = colors,
         typography = AppTypography,
+        shapes = AppShapes,
         content = content,
     )
 }

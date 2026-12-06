@@ -45,7 +45,21 @@ class EngineController(private val context: Context) {
     fun ensureStarted() {
         if (isRunning()) return
         writeWanted(botWanted())
-        context.startService(Intent(context, EngineService::class.java))
+        startEngine()
+    }
+
+    /**
+     * Запуск сервиса: на Android 8+ только через startForegroundService —
+     * сервис сам поднимает постоянное уведомление и держит процесс живым.
+     */
+    private fun startEngine() {
+        val intent = Intent(context, EngineService::class.java)
+        runCatching {
+            context.startForegroundService(intent)
+        }.onFailure {
+            // На старых прошивках/запретах фонового старта — обычный старт.
+            runCatching { context.startService(intent) }
+        }
     }
 
     /**
@@ -71,7 +85,7 @@ class EngineController(private val context: Context) {
             waited += 100
         }
         Thread.sleep(300)
-        context.startService(Intent(context, EngineService::class.java))
+        startEngine()
     }
 
     companion object {
