@@ -17,6 +17,7 @@ import logging
 from bs4 import BeautifulSoup
 
 from ..common import exceptions, utils
+from ..common.parsers import BS_PARSER
 from ..common.utils import strip_invisible_suffix
 from .events import *
 
@@ -494,7 +495,7 @@ class Runner:
         """
         events, lcmc_events = [], []
         self.__last_msg_event_tag = obj.get("tag")
-        parser = BeautifulSoup(obj["data"]["html"], "lxml")
+        parser = BeautifulSoup(obj["data"]["html"], BS_PARSER)
         chats = parser.find_all("a", {"class": "contact-item"})
 
         # Получаем все изменившиеся чаты

@@ -23,13 +23,12 @@ import random
 import time
 import sys
 import os
-from pip._internal.cli.main import main
 import FunPayAPI
 import handlers
 import announcements
 from locales.localizer import Localizer
 from FunPayAPI import utils as fp_utils
-from Utils import cardinal_tools
+from Utils import cardinal_tools, platform_compat
 import tg_bot.bot
 
 from threading import Thread, Event, Lock
@@ -877,8 +876,14 @@ class Cardinal(object):
                 logger.warning("Произошла ошибка при изменении бота Telegram. Обновляю библиотеку...")
                 logger.debug("TRACEBACK", exc_info=True)
                 try:
-                    main(["install", "-U", "pytelegrambotapi==4.15.2"])
-                    logger.info("Библиотека обновлена.")
+                    # pip дёргаем только когда его реально позвали, и никогда —
+                    # на Android: авто-обновление библиотек там не нужно.
+                    if platform_compat.IS_ANDROID:
+                        logger.info("Авто-обновление библиотек пропущено (Android).")
+                    else:
+                        from pip._internal.cli.main import main
+                        main(["install", "-U", "pytelegrambotapi==4.15.2"])
+                        logger.info("Библиотека обновлена.")
                 except:
                     logger.warning("Произошла ошибка при обновлении библиотеки.")
                     logger.debug("TRACEBACK", exc_info=True)

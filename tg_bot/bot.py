@@ -20,7 +20,6 @@ import sys
 import time
 import random
 import string
-import psutil
 import telebot
 from telebot.apihelper import ApiTelegramException
 import logging
@@ -28,7 +27,7 @@ import logging
 from telebot.types import InlineKeyboardMarkup as K, InlineKeyboardButton as B, Message, CallbackQuery, BotCommand, \
     InputFile
 from tg_bot import utils, static_keyboards as skb, keyboards as kb, CBT
-from Utils import cardinal_tools, updater
+from Utils import cardinal_tools, updater, sysinfo
 from locales.localizer import Localizer
 
 logger = logging.getLogger("TGBot")
@@ -648,12 +647,22 @@ class TGBot:
         current_time = int(time.time())
         uptime = current_time - self.cardinal.start_time
 
-        ram = psutil.virtual_memory()
-        cpu_usage = "\n".join(
-            f"    CPU {i}:  <code>{l}%</code>" for i, l in enumerate(psutil.cpu_percent(percpu=True)))
-        self.bot.send_message(m.chat.id, _("sys_info", cpu_usage, psutil.Process().cpu_percent(),
+        ram = sysinfo.virtual_memory()
+        proc = sysinfo.Process()
+
+        cores = sysinfo.cpu_percent(percpu=True)
+        if len(cores) > 1:
+            cpu_usage = "\n".join(f"    CPU {i}:  <code>{l}%</code>" for i, l in enumerate(cores))
+        elif cores:
+            cpu_usage = f"    CPU:  <code>{cores[0]}%</code>"
+        else:
+            # /proc/stat закрыт (некоторые proot / прошивки) — берём load average
+            la = sysinfo.loadavg()
+            cpu_usage = f"    Load average:  <code>{la[0]} {la[1]} {la[2]}</code>"
+
+        self.bot.send_message(m.chat.id, _("sys_info", cpu_usage, proc.cpu_percent(),
                                            ram.total // 1048576, ram.used // 1048576, ram.free // 1048576,
-                                           psutil.Process().memory_info().rss // 1048576,
+                                           proc.memory_info().rss // 1048576,
                                            cardinal_tools.time_to_str(uptime), m.chat.id))
 
     def restart_cardinal(self, m: Message):

@@ -103,6 +103,24 @@
 2. Следуйте инструкциям установщика.
    Данный скрипт автоматически установит всё необходимое и запустит бота как фоновый процесс.
 
+### :iphone: Android (Termux)
+
+Работает без единой нативной сборки: `psutil` и `lxml` из зависимостей
+убраны, парсер BeautifulSoup сам откатывается на `html.parser`.
+
+1. Установите [Termux](https://f-droid.org/packages/com.termux/) (версия с F-Droid, не с Google Play).
+2. Выполните:
+   ```bash
+   pkg install -y python clang make binutils git
+   git clone <url репозитория> FunPayCardinal
+   cd FunPayCardinal
+   bash install-fpc-termux.sh
+   ```
+3. Запустите: `./venv/bin/python main.py`
+4. Чтобы Android не выгружал процесс: `termux-wake-lock`
+
+Подробности и список всех правок — в [TERMUX.md](TERMUX.md).
+
 ### :whale: Docker
 
 1. Установите [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows/Mac) или Docker Engine +

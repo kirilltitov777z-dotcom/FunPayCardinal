@@ -1,26 +1,37 @@
 import time
-from pip._internal.cli.main import main
+import os
+
+from Utils.platform_compat import IS_ANDROID
 
 # todo убрать когда-то
 
-try:
-    import lxml
-except ModuleNotFoundError:
-    main(["install", "-U", "lxml>=5.3.0"])
-except:
-    pass
-try:
-    import bcrypt
-except ModuleNotFoundError:
-    main(["install", "-U", "bcrypt>=4.2.0"])
-except:
-    pass
-try:
-    import socks
-except ModuleNotFoundError:
-    main(["install", "-U", "pysocks>=1.7.1"])
-except:
-    pass
+
+def _auto_install(package: str, module: str, native: bool = False) -> None:
+    """
+    Докидывает недостающий пакет — ровно то, что делал оригинальный FPC.
+    native=True означает «пакет с C-кодом»: на Android его пропускаем,
+    потому что там его всё равно не собрать.
+    """
+    if native and IS_ANDROID:
+        return
+    try:
+        __import__(module)
+        return
+    except ModuleNotFoundError:
+        pass
+    except Exception:
+        return
+    try:
+        from pip._internal.cli.main import main
+        main(["install", "-U", package])
+    except Exception:
+        pass
+
+
+_auto_install("lxml>=5.3.0", "lxml", native=True)
+_auto_install("bcrypt>=4.2.0", "bcrypt")
+_auto_install("pysocks>=1.7.1", "socks")
+
 import Utils.cardinal_tools
 import Utils.config_loader as cfg_loader
 from first_setup import first_setup
@@ -104,14 +115,19 @@ if not os.path.exists("configs/_main.cfg"):
     sys.exit()
 
 if sys.platform == "linux" and os.getenv('FPC_IS_RUNNIG_AS_SERVICE', '0') == '1':
-    import getpass
+    # /run в Termux не существует, а права на него есть только у root —
+    # поэтому падать тут не должны ни в каком окружении.
+    try:
+        import getpass
 
-    pid = str(os.getpid())
-    pidFile = open(f"/run/FunPayCardinal/{getpass.getuser()}/FunPayCardinal.pid", "w")
-    pidFile.write(pid)
-    pidFile.close()
+        pid = str(os.getpid())
+        os.makedirs(f"/run/FunPayCardinal/{getpass.getuser()}", exist_ok=True)
+        with open(f"/run/FunPayCardinal/{getpass.getuser()}/FunPayCardinal.pid", "w") as pidFile:
+            pidFile.write(pid)
 
-    logger.info(f"$GREENPID файл создан, PID процесса: {pid}")  # locale
+        logger.info(f"$GREENPID файл создан, PID процесса: {pid}")  # locale
+    except OSError:
+        logger.warning("Не удалось записать PID-файл (нет доступа к /run). Продолжаю без него.")  # locale
 
 
 try:

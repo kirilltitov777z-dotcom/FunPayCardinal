@@ -17,7 +17,7 @@ import itertools
 import tempfile
 import zlib
 import threading
-import psutil
+import signal
 import json
 import sys
 import os
@@ -603,15 +603,9 @@ def restart_program():
     Полный перезапуск FPC.
     """
     python = sys.executable
+    # os.execl() не возвращает управление: процесс целиком подменяется собой,
+    # поэтому «закрыть файлы через psutil» после него физически недостижимо.
     os.execl(python, python, *sys.argv)
-    try:
-        process = psutil.Process()
-        for handler in process.open_files():
-            os.close(handler.fd)
-        for handler in process.connections():
-            os.close(handler.fd)
-    except:
-        pass
 
 
 def shut_down():
@@ -619,9 +613,8 @@ def shut_down():
     Полное отключение FPC.
     """
     try:
-        process = psutil.Process()
-        process.terminate()
-    except:
+        os.kill(os.getpid(), signal.SIGTERM)
+    except Exception:
         pass
 
 

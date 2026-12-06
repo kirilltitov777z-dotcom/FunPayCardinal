@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Literal, Any, Optional, IO, Callable
 
 import FunPayAPI.common.enums
 from FunPayAPI.common.utils import parse_currency, RegularExpressions, strip_invisible_suffix
+from FunPayAPI.common.parsers import BS_PARSER
 from .types import PaymentMethod, CalcResult
 
 if TYPE_CHECKING:
@@ -623,7 +624,7 @@ class Account:
         if locale:
             self.locale = self.__default_locale
         html_response = response.content.decode()
-        parser = BeautifulSoup(html_response, "lxml")
+        parser = BeautifulSoup(html_response, BS_PARSER)
 
         username = parser.find("div", {"class": "user-link-name"})
         if not username:
@@ -711,7 +712,7 @@ class Account:
         if locale:
             self.locale = self.__default_locale
         html_response = response.content.decode()
-        parser = BeautifulSoup(html_response, "lxml")
+        parser = BeautifulSoup(html_response, BS_PARSER)
 
         username = parser.find("div", {"class": "user-link-name"})
         if not username:
@@ -775,7 +776,7 @@ class Account:
         if locale:
             self.locale = self.__default_locale
         html_response = response.content.decode()
-        parser = BeautifulSoup(html_response, "lxml")
+        parser = BeautifulSoup(html_response, BS_PARSER)
         if not anonymous:
             username = parser.find("div", {"class": "user-link-name"})
             if not username:
@@ -826,7 +827,7 @@ class Account:
         option = parser.find("option", {"value": "0"})
         if option is None or not option.get("data-content"):
             return None, types.Currency.UNKNOWN
-        currency = parse_currency(BeautifulSoup(option["data-content"], "lxml").get_text(" ", strip=True).split()[-1])
+        currency = parse_currency(BeautifulSoup(option["data-content"], BS_PARSER).get_text(" ", strip=True).split()[-1])
         if currency == types.Currency.UNKNOWN:
             return None, currency
         prices = []
@@ -875,7 +876,7 @@ class Account:
             raise exceptions.AccountNotInitiatedError()
         response = self.method("get", f"lots/offer?id={lot_id}", {"accept": "*/*"}, {}, raise_not_200=True)
         html_response = response.content.decode()
-        parser = BeautifulSoup(html_response, "lxml")
+        parser = BeautifulSoup(html_response, BS_PARSER)
 
         username = parser.find("div", {"class": "user-link-name"})
         if not username:
@@ -1213,7 +1214,7 @@ class Account:
         else:
             tag = obj["tag"]
             mes = obj["data"]["messages"][-1]
-            parser = BeautifulSoup(mes["html"].replace("<br>", "\n"), "lxml")
+            parser = BeautifulSoup(mes["html"].replace("<br>", "\n"), BS_PARSER)
             image_name = None
             image_link = None
             message_text = None
@@ -1553,7 +1554,7 @@ class Account:
         if locale:
             self.locale = self.__default_locale
         html_response = response.content.decode()
-        parser = BeautifulSoup(html_response, "lxml")
+        parser = BeautifulSoup(html_response, BS_PARSER)
 
         username = parser.find("div", {"class": "user-link-name"})
         if not username:
@@ -1637,7 +1638,7 @@ class Account:
         if locale:
             self.locale = self.__default_locale
         html_response = response.content.decode()
-        parser = BeautifulSoup(html_response, "lxml")
+        parser = BeautifulSoup(html_response, BS_PARSER)
         if (name := parser.find("div", {"class": "chat-header"}).find("div", {"class": "media-user-name"}).find(
                 "a").text) in ("Чат", "Chat"):
             raise Exception("chat not found")  # todo
@@ -1811,7 +1812,7 @@ class Account:
             self.locale = self.__default_locale
         html_response = response.content.decode()
 
-        parser = BeautifulSoup(html_response, "lxml")
+        parser = BeautifulSoup(html_response, BS_PARSER)
 
         if not start_from:
             username = parser.find("div", {"class": "user-link-name"})
@@ -1951,7 +1952,7 @@ class Account:
         if not msgs:
             return []
 
-        parser = BeautifulSoup(msgs, "lxml")
+        parser = BeautifulSoup(msgs, BS_PARSER)
         chats = parser.find_all("a", {"class": "contact-item"})
         chats_objs = []
 
@@ -2114,7 +2115,7 @@ class Account:
         response = self.method("get", f"lots/offerEdit?{tail}", headers, {}, raise_not_200=True)
 
         html_response = response.content.decode()
-        bs = BeautifulSoup(html_response, "lxml")
+        bs = BeautifulSoup(html_response, BS_PARSER)
         error_message = bs.find("p", class_="lead")
         if error_message:
             raise exceptions.LotParsingError(response, error_message.text, lot_id)
@@ -2153,7 +2154,7 @@ class Account:
         response = self.method("get", f"chips/{subcategory_id}/trade", headers, {}, raise_not_200=True)
 
         html_response = response.content.decode()
-        bs = BeautifulSoup(html_response, "lxml")
+        bs = BeautifulSoup(html_response, BS_PARSER)
         result = {field["name"]: field.get("value") or "" for field in bs.find_all("input") if field["name"] != "query"}
         result.update({field["name"]: "on" for field in bs.find_all("input", {"type": "checkbox"}, checked=True)})
         return types.ChipFields(self.id, subcategory_id, result)
@@ -2229,7 +2230,7 @@ class Account:
             self.currency = currency
             return 1, currency
         else:
-            s = BeautifulSoup(b["modal"], "lxml").find("p", class_="lead").text.replace("\xa0", " ")
+            s = BeautifulSoup(b["modal"], BS_PARSER).find("p", class_="lead").text.replace("\xa0", " ")
             match = RegularExpressions().EXCHANGE_RATE.fullmatch(s)
             assert match is not None
             swipe_to = match.group(2)
@@ -2289,7 +2290,7 @@ class Account:
     def get_wallets(self) -> list[types.Wallet]:
         """Получение сохраненных кошельков."""
         response = self.method("get", "account/wallets", {}, {}, raise_not_200=True)
-        bs = BeautifulSoup(response.content.decode(), "lxml")
+        bs = BeautifulSoup(response.content.decode(), BS_PARSER)
         bs = bs.find("form", class_="details-editor")
         result = []
         for el in bs.find_all("div", class_="form-group"):
@@ -2501,7 +2502,7 @@ class Account:
             if i["id"] < from_id:
                 continue
             author_id = i["author"]
-            parser = BeautifulSoup(i["html"].replace("<br>", "\n"), "lxml")
+            parser = BeautifulSoup(i["html"].replace("<br>", "\n"), BS_PARSER)
 
             # Если ник или бейдж написавшего неизвестен, но есть блок с данными об авторе сообщения
             if None in [ids.get(author_id), badges.get(author_id)] and (
@@ -2565,7 +2566,7 @@ class Account:
             i.interlocutor_id = interlocutor_id
             i.node_name = node_name
             i.badge = badges.get(i.author_id) or self.__admins.get(i.author_id, (None, None))[1]
-            parser = BeautifulSoup(i.html, "lxml")
+            parser = BeautifulSoup(i.html, BS_PARSER)
             if i.badge:
                 if i.author:
                     self.__admins[i.author_id] = (i.author, i.badge)
@@ -2643,7 +2644,7 @@ class Account:
         html = json_buyer_viewing["data"]["html"]
         if html:
             html = html["desktop"]
-            element = BeautifulSoup(html, "lxml").find("a")
+            element = BeautifulSoup(html, BS_PARSER).find("a")
             link, text = element.get("href"), element.text
         else:
             html, link, text = None, None, None

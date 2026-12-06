@@ -1,0 +1,4 @@
+# Точка входа для Termux / Android.
+# Ядро FPC умещается в чистый Python + bcrypt, поэтому здесь ничего
+# нативного не требуется:
+-r requirements.txt

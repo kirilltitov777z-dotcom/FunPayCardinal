@@ -282,7 +282,7 @@ if ! sudo chown -hR $username:$username /home/$username/FunPayCardinal ; then
 fi
 
 #20
-if ! sudo -u $username /home/$username/pyvenv/bin/pip install -U -r /home/$username/FunPayCardinal/requirements.txt ; then
+if ! sudo -u $username /home/$username/pyvenv/bin/pip install -U -r /home/$username/FunPayCardinal/requirements.txt -r /home/$username/FunPayCardinal/requirements-optional.txt ; then
   echo -e "${start_process_line}\nПроизошла ошибка при установке необходимых Py-пакетов. (20/${commands})\n${end_process_line}"
   exit 2
 fi

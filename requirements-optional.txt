@@ -1,0 +1,9 @@
+# Нативные (C) расширения. НЕ ставить в Termux/Android:
+#   lxml    -> требует libxml2 + libxslt, на Android собирается долго и ненадёжно
+#   pillow  -> требует libjpeg-turbo, libpng, freetype, harfbuzz и ещё полдесятка
+# Без них FPC работает: парсер BeautifulSoup откатывается на html.parser,
+# а psutil больше не нужен вовсе (см. Utils/sysinfo.py).
+#
+# Ставить на десктопе:  pip install -r requirements.txt -r requirements-optional.txt
+lxml>=5.3.0
+pillow>=9.3.0
