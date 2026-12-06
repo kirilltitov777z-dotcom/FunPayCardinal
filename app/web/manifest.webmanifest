@@ -1,0 +1,19 @@
+{
+  "name": "Cardinal",
+  "short_name": "Cardinal",
+  "description": "Управление ботом, чат и конфиги",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#141417",
+  "theme_color": "#1b1b1f",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+name: Сборка дистрибутива
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DIST: FunPayCardinal-termux
+
+jobs:
+  build:
+    name: Собрать и отдать артефакт
+    runs-on: ubuntu-latest
+    steps:
+      - name: Клонировать
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Зависимости (только чистый Python, без нативных)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Тесты
+        run: python tests/test_app.py
+
+      - name: Собрать архив репозитория
+        run: |
+          mkdir -p dist
+          git archive --format=zip --prefix=FunPayCardinal/ -o "dist/${DIST}.zip" HEAD
+          ls -lh dist/
+          unzip -l "dist/${DIST}.zip" | tail -5
+
+      - name: Проверка — в архиве нет мусора и секретов
+        run: |
+          unzip -l "dist/${DIST}.zip" | tee /tmp/list.txt
+          if grep -E "venv/|__pycache__|\.pyc|_main\.cfg|\.env|ghp_" /tmp/list.txt; then
+            echo "в архив попал мусор или секреты"
+            exit 1
+          fi
+          for f in main.py run_app.py requirements.txt README.md TERMUX.md install-fpc-termux.sh; do
+            grep -q " $f\$" /tmp/list.txt || { echo "нет обязательного файла: $f"; exit 1; }
+          done
+          echo "архив чистый"
+
+      - name: Отдать артефакт workflow
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.DIST }}
+          path: dist/*.zip
+          retention-days: 30
+
+      - name: Опубликовать релиз
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          generate_release_notes: true
+          body: |
+            Готовый архив для Termux/Android.
+
+            ```bash
+            pkg install -y python clang make binutils git
+            unzip ${{ env.DIST }}.zip && cd FunPayCardinal
+            bash install-fpc-termux.sh
+            ./venv/bin/python run_app.py   # веб-интерфейс: http://127.0.0.1:8765
+            ```

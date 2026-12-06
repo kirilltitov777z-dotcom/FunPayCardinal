@@ -19,7 +19,10 @@
 - [Установка](#arrow_down-установка)
     - [Windows](#large_blue_diamond-windows)
     - [Linux (Ubuntu)](#hotsprings-linux-ubuntu)
+    - [Android (Termux)](#iphone-android-termux)
     - [Docker](#whale-docker)
+- [Веб-интерфейс](#iphone-веб-интерфейс-управление-с-телефона)
+- [Автосборка (GitHub Actions)](#vertical_traffic_light-автосборка-github-actions)
 - [Установка плагинов](#electric_plug-установка-плагинов)
 - [Мне нужна помощь](#question-мне-нужна-помощь)
 - [Star it](#star-star-it)
@@ -120,6 +123,45 @@
 4. Чтобы Android не выгружал процесс: `termux-wake-lock`
 
 Подробности и список всех правок — в [TERMUX.md](TERMUX.md).
+
+### :iphone: **Веб-интерфейс: управление с телефона**
+
+Вместо консоли — страница в браузере. Запускается тем же питоном, ничего
+дополнительно ставить не нужно:
+
+```bash
+python run_app.py                 # http://127.0.0.1:8765
+python run_app.py --port 9000
+python run_app.py --host 0.0.0.0  # доступно из сети (осторожно!)
+```
+
+Что умеет:
+
+- **Конфиг** — форма по схеме + режим «как есть» для готового `_main.cfg`, с валидацией до записи.
+- **Бот** — старт/стоп/рестарт подпроцесса, живой журнал с событиями по SSE (`/api/events`).
+- **FunPay-чат** — список листингов и переписка, ведение которых уже умеет бот (`/api/chats`).
+- **Система** — версия, ОС, нагрузка (`/api/sys`), всё то же, что пишет бот в Telegram.
+
+Ошибки возвращаются человеческим текстом: нет конфига — `409 «Конфиг не создан»`,
+не тот `golden_key` — `401`. PWA-манифест и иконка лежат в `app/web/`, так что
+страницу можно «установить» на домашний экран.
+
+Исходники: `app/` (`server.py` — HTTP-слой, `fp.py` — FunPay, `bot.py` —
+подпроцесс, `config_io.py`/`config_schema.py` — конфиг), точка входа `run_app.py`.
+
+### :vertical_traffic_light: **Автосборка (GitHub Actions)**
+
+- **CI** (`.github/workflows/ci.yml`) — на каждый пуш и PR: чистый Python
+  (без нативных зависимостей), `compileall` по всему проекту, тесты
+  `tests/test_app.py` и smoke-проверка, что интерфейс реально поднимается и
+  отдаёт `/api/status`. Матрица 3.11 / 3.12.
+- **Сборка дистрибутива** (`.github/workflows/release.yml`) — вручную
+  (`workflow_dispatch`) или по тегу `v*`: тесты, архив `git archive`
+  (venv, `__pycache__`, конфиги и ключи в архив не попадают — отдельная
+  проверка), артефакт workflow для скачивания, а по тегу ещё и релиз с готовым
+  zip и инструкцией.
+
+Локально: `python tests/test_app.py` → `17/17 passed`.
 
 ### :whale: Docker
 

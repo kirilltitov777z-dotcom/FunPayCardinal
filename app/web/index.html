@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1b1f">
+<title>Cardinal</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<!-- ─────────────────────────── Шапка ─────────────────────────── -->
+<header class="topbar">
+  <div class="brand">
+    <img src="/icon.svg" alt="" width="26" height="26">
+    <span>Cardinal</span>
+  </div>
+  <div class="topbar-right">
+    <span id="bot-pill" class="pill pill-off">остановлен</span>
+    <button id="theme-toggle" class="icon-btn" title="Сменить тему" aria-label="Сменить тему">
+      <svg class="ic-sun" viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0-5v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72 1.42 1.42M2 12h2m18 0h-2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>
+      <svg class="ic-moon" viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+    </button>
+  </div>
+</header>
+
+<!-- ─────────────────────────── Экраны ─────────────────────────── -->
+<main id="view-root">
+
+  <!-- Главный -->
+  <section id="screen-home" class="screen">
+    <div class="cards">
+      <div class="card">
+        <div class="card-head">
+          <h2>Бот</h2>
+          <span id="bot-state" class="state state-off">остановлен</span>
+        </div>
+        <div class="meta" id="bot-meta">—</div>
+        <div class="row">
+          <button id="btn-start"  class="btn primary">Запустить</button>
+          <button id="btn-stop"   class="btn" disabled>Остановить</button>
+          <button id="btn-restart" class="btn" disabled>Перезапуск</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Аккаунт FunPay</h2>
+          <span id="acc-state" class="state state-off">не подключён</span>
+        </div>
+        <div class="meta" id="acc-meta">Чат работает и без бота — нужен только golden_key в конфиге.</div>
+        <div class="row">
+          <button id="btn-connect" class="btn primary">Подключить</button>
+          <button id="btn-go-chat" class="btn">Открыть чат</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Система</h2></div>
+        <div class="sysgrid" id="sysgrid">
+          <div class="sys"><span class="sys-k">Процесс</span><span class="sys-v" id="sys-pid">—</span></div>
+          <div class="sys"><span class="sys-k">Память</span><span class="sys-v" id="sys-mem">—</span></div>
+          <div class="sys"><span class="sys-k">Нагрузка</span><span class="sys-v" id="sys-load">—</span></div>
+          <div class="sys"><span class="sys-k">Аптайм</span><span class="sys-v" id="sys-uptime">—</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card log-card">
+      <div class="card-head">
+        <h2>Журнал</h2>
+        <div class="row tight">
+          <button id="btn-log-clear" class="btn tiny">Очистить</button>
+          <label class="chk"><input type="checkbox" id="log-follow" checked> следить</label>
+        </div>
+      </div>
+      <pre id="log" class="log"></pre>
+    </div>
+  </section>
+
+  <!-- Чат -->
+  <section id="screen-chat" class="screen screen-chat" hidden>
+    <aside class="chat-list-wrap">
+      <div class="chat-search">
+        <input id="chat-filter" type="search" placeholder="Поиск чатов" autocomplete="off">
+        <button id="chat-refresh" class="icon-btn" title="Обновить">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>
+        </button>
+      </div>
+      <div id="chat-list" class="chat-list"><div class="empty">Нажмите «Обновить», чтобы загрузить чаты</div></div>
+    </aside>
+
+    <div class="chat-pane">
+      <div id="chat-head" class="chat-head" hidden>
+        <button id="chat-back" class="icon-btn chat-back" title="Назад">
+          <svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="m14.5 5-7 7 7 7"/></svg>
+        </button>
+        <div class="chat-title">
+          <div id="chat-name" class="chat-name">—</div>
+          <div id="chat-sub" class="chat-sub"></div>
+        </div>
+      </div>
+
+      <div id="messages" class="messages"><div class="empty">Выберите чат</div></div>
+
+      <form id="composer" class="composer" hidden>
+        <textarea id="composer-text" rows="1" placeholder="Сообщение" maxlength="4000"></textarea>
+        <button id="composer-send" class="send-btn" type="submit" title="Отправить">
+          <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3.4 20.4 21 12 3.4 3.6 3 10l12 2-12 2Z"/></svg>
+        </button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Конфиг -->
+  <section id="screen-config" class="screen" hidden>
+    <div class="config-bar">
+      <div class="tabs" id="config-tabs"></div>
+      <div class="row tight">
+        <span id="config-dirty" class="pill pill-warn" hidden>не сохранено</span>
+        <button id="cfg-raw-toggle" class="btn tiny">Как есть</button>
+        <button id="cfg-reload" class="btn tiny">Сбросить</button>
+        <button id="cfg-save" class="btn primary tiny" disabled>Сохранить</button>
+      </div>
+    </div>
+
+    <div id="config-form" class="config-form"></div>
+
+    <div id="config-raw" class="config-raw" hidden>
+      <textarea id="raw-text" spellcheck="false" placeholder="Файл пуст — он создастся при первом сохранении"></textarea>
+    </div>
+  </section>
+
+</main>
+
+<!-- ─────────────────────────── Навигация ─────────────────────────── -->
+<nav class="navbar">
+  <button class="nav-item active" data-screen="home">
+    <svg viewBox="0 0 24 24" width="22" height="22"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19Z"/></svg>
+    <span>Главная</span>
+  </button>
+  <button class="nav-item" data-screen="chat">
+    <svg viewBox="0 0 24 24" width="22" height="22"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M20 12a8 7 0 0 1-8 7 9 9 0 0 1-2.8-.45L4.5 20.5l1.2-3.4A6.7 6.7 0 0 1 4 12a8 7 0 0 1 8-7 8 7 0 0 1 8 7Z"/></svg>
+    <span>Чат</span>
+    <i id="chat-badge" class="badge" hidden></i>
+  </button>
+  <button class="nav-item" data-screen="config">
+    <svg viewBox="0 0 24 24" width="22" height="22"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M19.4 15a1.6 1.6 0 0 0 .32 1.77l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.6 1.6 0 0 0-1.77-.32 1.6 1.6 0 0 0-1 1.47V21a2 2 0 1 1-4 0v-.1A1.6 1.6 0 0 0 9.1 19.4a1.6 1.6 0 0 0-1.77.32l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.6 1.6 0 0 0 .32-1.77 1.6 1.6 0 0 0-1.47-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.47-1.06 1.6 1.6 0 0 0-.32-1.77l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.6 1.6 0 0 0 1.77.32H9a1.6 1.6 0 0 0 1-1.47V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.47 1.6 1.6 0 0 0 1.77-.32l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.6 1.6 0 0 0-.32 1.77V9a1.6 1.6 0 0 0 1.47 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.47 1Z"/></svg>
+    <span>Конфиг</span>
+  </button>
+</nav>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="/app.js"></script>
+</body>
+</html>

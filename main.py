@@ -11,7 +11,13 @@ def _auto_install(package: str, module: str, native: bool = False) -> None:
     Докидывает недостающий пакет — ровно то, что делал оригинальный FPC.
     native=True означает «пакет с C-кодом»: на Android его пропускаем,
     потому что там его всё равно не собрать.
+
+    ``FPC_NO_AUTO_INSTALL=1`` отключает установку целиком: приложение
+    запускает бота с уже установленными зависимостями, и pip в этот момент
+    только мешает (линий ввода у подпроцесса нет, прогресс не виден).
     """
+    if os.environ.get("FPC_NO_AUTO_INSTALL"):
+        return
     if native and IS_ANDROID:
         return
     try:
