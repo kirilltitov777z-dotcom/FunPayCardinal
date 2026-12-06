@@ -22,6 +22,7 @@
     - [Android (Termux)](#iphone-android-termux)
     - [Docker](#whale-docker)
 - [Веб-интерфейс](#iphone-веб-интерфейс-управление-с-телефона)
+- [Cardinal Mobile (приложение)](#iphone-cardinal-mobile-приложение)
 - [Автосборка (GitHub Actions)](#vertical_traffic_light-автосборка-github-actions)
 - [Установка плагинов](#electric_plug-установка-плагинов)
 - [Мне нужна помощь](#question-мне-нужна-помощь)
@@ -149,6 +150,24 @@ python run_app.py --host 0.0.0.0  # доступно из сети (осторо
 Исходники: `app/` (`server.py` — HTTP-слой, `fp.py` — FunPay, `bot.py` —
 подпроцесс, `config_io.py`/`config_schema.py` — конфиг), точка входа `run_app.py`.
 
+### :iphone: **Cardinal Mobile (приложение)**
+
+Нативное Android-приложение на Kotlin (Jetpack Compose) в стиле Fluent —
+клиент к тому же серверу, только без браузера:
+
+- **Статус** — адрес сервера, состояние бота (PID, аптайм), подключение
+  аккаунта FunPay, системная нагрузка.
+- **Конфиг** — та же форма по схеме и режим «как есть», что и во веб-интерфейсе.
+- **Журнал** — живой поток событий по SSE: видно, что бот пишет прямо сейчас.
+- **Чаты** — переписка FunPay с отправкой сообщений.
+
+APK собирается автоматически: вкладка **Actions → «Сборка Android APK»**,
+артефакт `CardinalMobile.apk`. Источники — каталог `android/`.
+
+Как пользоваться: запустите сервер в Termux (`python run_app.py`), откройте
+приложение — по умолчанию оно смотрит на `http://127.0.0.1:8765`, адрес
+меняется на вкладке «Статус».
+
 ### :vertical_traffic_light: **Автосборка (GitHub Actions)**
 
 - **CI** (`.github/workflows/ci.yml`) — на каждый пуш и PR: чистый Python
@@ -160,6 +179,9 @@ python run_app.py --host 0.0.0.0  # доступно из сети (осторо
   (venv, `__pycache__`, конфиги и ключи в архив не попадают — отдельная
   проверка), артефакт workflow для скачивания, а по тегу ещё и релиз с готовым
   zip и инструкцией.
+- **Сборка Android APK** (`.github/workflows/android.yml`) — по изменению
+  каталога `android/` или вручную: Gradle 8.7, release-сборка с подписью,
+  артефакт `CardinalMobile.apk`.
 
 Локально: `python tests/test_app.py` → `17/17 passed`.
 
