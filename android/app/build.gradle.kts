@@ -123,7 +123,7 @@ chaquopy {
             install("beautifulsoup4>=4.11.1")
             install("colorama>=0.4.6")
             install("requests==2.28.1")
-            install("pytelegrambotapi==4.15.2")
+            install("pytelegrambotapi==4.15.5")
             install("requests_toolbelt==0.10.1")
             install("bcrypt>=4.2.0")
             install("pysocks>=1.7.1")
