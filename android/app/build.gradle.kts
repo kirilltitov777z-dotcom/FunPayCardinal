@@ -125,7 +125,6 @@ chaquopy {
             install("requests==2.28.1")
             install("pytelegrambotapi==4.15.5")
             install("requests_toolbelt==0.10.1")
-            install("bcrypt>=4.2.0")
             install("pysocks>=1.7.1")
         }
     }

@@ -1,7 +1,6 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
-import bcrypt
 import requests
 
 from locales.localizer import Localizer
@@ -633,6 +632,10 @@ def set_console_title(title: str) -> None:
 
 # Хеширование пароля
 def hash_password(password: str) -> str:
+    # bcrypt нужен только веб-серверу (хэш пароля к панели); на Android его
+    # нет в сборке, поэтому импорт ленивый — кардинал без него работает.
+    import bcrypt
+
     # Генерация соли и хеширование пароля
     salt = bcrypt.gensalt()
     hashed_password = bcrypt.hashpw(password.encode(), salt)
@@ -641,4 +644,6 @@ def hash_password(password: str) -> str:
 
 # Проверка пароля
 def check_password(password: str, hashed_password: str) -> bool:
+    import bcrypt
+
     return bcrypt.checkpw(password.encode(), hashed_password.encode())  # Кодируем для проверки
