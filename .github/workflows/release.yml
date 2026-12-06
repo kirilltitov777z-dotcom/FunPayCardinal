@@ -50,7 +50,7 @@ jobs:
             exit 1
           fi
           for f in main.py run_app.py requirements.txt README.md TERMUX.md install-fpc-termux.sh; do
-            grep -q " $f\$" /tmp/list.txt || { echo "нет обязательного файла: $f"; exit 1; }
+            grep -qE "/${f}\$" /tmp/list.txt || { echo "нет обязательного файла: $f"; exit 1; }
           done
           echo "архив чистый"
 
