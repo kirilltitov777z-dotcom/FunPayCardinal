@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -192,7 +193,7 @@ private fun CardinalNavBar(current: Tab, onSelect: (Tab) -> Unit) {
 }
 
 @Composable
-private fun NavItem(tab: Tab, selected: Boolean, onClick: () -> Unit) {
+private fun RowScope.NavItem(tab: Tab, selected: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val contentColor = if (selected) Color.White else colors.onSurfaceVariant
     val indicator = if (selected) {
