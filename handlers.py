@@ -61,10 +61,15 @@ ORDER_HTML_TEMPLATE = """<a href="https://funpay.com/orders/DELITEST/" class="tc
 # INIT MESSAGE
 def save_init_chats_handler(c: Cardinal, e: InitialChatEvent):
     """
-    Кэширует существующие чаты (чтобы не отправлять приветственные сообщения).
+    Кэширует существующие чаты.
+
+    Чат пишется в кэш со значением 0: он известный (порог «только новые чаты»
+    его видит), но кулдаун уже истёк. Раньше здесь ставилось «сейчас» — после
+    каждой установки или включения приветствий все старые чаты молчали бы
+    ещё сутки, и проверить приветствие было просто невозможно.
     """
     if c.MAIN_CFG["Greetings"].getboolean("sendGreetings") and e.chat.id not in c.old_users:
-        c.old_users[e.chat.id] = int(time.time())
+        c.old_users[e.chat.id] = 0
         cardinal_tools.cache_old_users(c.old_users)
 
 
@@ -148,16 +153,20 @@ def greetings_handler(c: Cardinal, e: NewMessageEvent | LastChatMessageChangedEv
         obj = e.chat
         chat_id, chat_name, mtype, its_me, badge = obj.id, obj.name, obj.last_message_type, not obj.unread, None
     is_old_chat = (chat_id <= c.greeting_chat_id_threshold or chat_id in c.greeting_threshold_chat_ids)
+    cooldown_days = cardinal_tools.greetings_cooldown_days(c.MAIN_CFG["Greetings"]["greetingsCooldown"])
 
     if any([c.MAIN_CFG["Greetings"].getboolean("onlyNewChats") and is_old_chat,
-            time.time() - c.old_users.get(chat_id, 0) < float(
-                c.MAIN_CFG["Greetings"]["greetingsCooldown"]) * 24 * 60 * 60,
+            time.time() - c.old_users.get(chat_id, 0) < cooldown_days * 24 * 60 * 60,
             its_me, mtype in (MessageTypes.DEAR_VENDORS, MessageTypes.ORDER_CONFIRMED_BY_ADMIN), badge is not None,
             (mtype is not MessageTypes.NON_SYSTEM and c.MAIN_CFG["Greetings"].getboolean("ignoreSystemMessages"))]):
         return
 
     logger.info(_("log_sending_greetings", chat_name, chat_id))
     text = cardinal_tools.format_msg_text(c.MAIN_CFG["Greetings"]["greetingsText"], obj)
+    # Кулдаун отсчитывается от отправленного приветствия, а не от входящего
+    # сообщения: иначе активный собеседник обнулял бы его каждым своим сообщением.
+    c.old_users[chat_id] = int(time.time())
+    cardinal_tools.cache_old_users(c.old_users)
     Thread(target=c.send_message, args=(chat_id, text, chat_name), daemon=True).start()
 
 
@@ -178,7 +187,13 @@ def add_old_user_handler(c: Cardinal, e: NewMessageEvent | LastChatMessageChange
     if mtype == MessageTypes.DEAR_VENDORS:
         return
 
-    c.old_users[chat_id] = int(time.time())
+    # Записываем чат один раз, со значением 0 (кулдаун не запущен): продлевать
+    # отсчёт каждым входящим сообщением нельзя — тогда у активного собеседника
+    # приветствие не срабатывало бы никогда. Сам кулдаун ставит greetings_handler
+    # в момент отправленного приветствия.
+    if chat_id in c.old_users:
+        return
+    c.old_users[chat_id] = 0
     cardinal_tools.cache_old_users(c.old_users)
 
 

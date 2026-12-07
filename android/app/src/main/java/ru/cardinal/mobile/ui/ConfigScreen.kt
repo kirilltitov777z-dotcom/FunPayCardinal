@@ -190,11 +190,33 @@ fun ConfigScreen(api: CardinalApi) {
                             },
                         )
                     }
+
+                    // Приветствия: без сброса кулдауна проверить их можно только
+                    // через сутки (а при старом поле «Кулдаун, сек» — и того реже).
+                    if (current.key == "Greetings") {
+                        Spacer(Modifier.height(8.dp))
+                        GhostButton(
+                            if (saving) "Сбрасываю…" else "Сбросить кулдаун приветствий",
+                            enabled = !saving,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            scope.launch {
+                                saving = true
+                                ConfigState.message = try {
+                                    api.greetingsReset()
+                                    "Кулдаун сброшен — следующее сообщение получит приветствие"
+                                } catch (e: Exception) {
+                                    e.message ?: "не удалось сбросить кулдаун"
+                                }
+                                saving = false
+                            }
+                        }
+                    }
                 }
             }
 
             ConfigState.message?.let { msg ->
-                val ok = msg.contains("сохран") || msg.contains("Сохран")
+                val ok = msg.contains("сохран") || msg.contains("Сохран") || msg.contains("сброшен")
                 Text(
                     msg,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),

@@ -38,6 +38,34 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # в памяти приложения они только мешают.
 _COLOR_TOKEN = re.compile(r"\$(RESET|[A-Z][A-Z0-9_]*)")
 
+# Настройки, которые применяются только при старте бота: аккаунт, прокси и
+# Telegram создаются в init(), их нельзя пересобрать на лету.
+_RESTART_KEYS: dict[str, tuple[str, ...] | None] = {
+    "Proxy": None,                                     # вся секция
+    "Telegram": ("enabled", "token", "secretKeyHash", "proxy"),
+    "FunPay": ("golden_key", "user_agent", "locale", "oldMsgGetMode"),
+    "Other": ("language",),
+}
+
+
+def _restart_sections(old, new) -> list[str]:
+    """Секции/поля конфига, которые применит только перезапуск бота."""
+    changed: list[str] = []
+    for section, keys in _RESTART_KEYS.items():
+        try:
+            old_sec, new_sec = old[section], new[section]
+        except (KeyError, IndexError):
+            continue
+        if keys is None:
+            if dict(old_sec.items()) != dict(new_sec.items()):
+                changed.append(section)
+            continue
+        for key in keys:
+            if old_sec.get(key) != new_sec.get(key):
+                changed.append(f"{section}.{key}")
+                break
+    return changed
+
 
 def _clean(text: str) -> str:
     return _COLOR_TOKEN.sub("", _ANSI.sub("", text))
@@ -135,6 +163,56 @@ class BotProcess:
     # ------------------------------------------------------------------ #
     #  Управление
     # ------------------------------------------------------------------ #
+
+    @property
+    def cardinal(self):
+        """Живой Cardinal в потоке бота или None (Android; на десктопе бот — процесс)."""
+        with self._lock:
+            if not _is_mobile():
+                return None
+            if self._thread is None or not self._thread.is_alive():
+                return None
+            return self._cardinal
+
+    def reload_config(self) -> dict:
+        """
+        Перечитывает конфиги с диска и применяет их к запущенному боту.
+
+        На десктопе бот живёт отдельным процессом — там конфиг подхватывается
+        при перезапуске. На Android Cardinal живёт в этом же процессе, поэтому
+        настройки (приветствия, автоответы, автоподнятие, блок-лист…) должны
+        применяться сразу, иначе переключатель в приложении ничего не делает
+        до рестарта.
+
+        :return: ``{"applied": bool, "restart": [секции, требующие перезапуска]}``
+        """
+        if not _is_mobile():
+            return {"applied": False, "restart": [], "reason": "конфиг применится при перезапуске бота"}
+        cardinal = self.cardinal
+        if cardinal is None:
+            return {"applied": False, "restart": [], "reason": "бот не запущен — конфиг применится при старте"}
+        try:
+            from Utils import config_loader as cfg_loader
+            main_cfg = cfg_loader.load_main_config("configs/_main.cfg")
+            ar_cfg = cfg_loader.load_auto_response_config("configs/auto_response.cfg")
+            raw_ar = cfg_loader.load_raw_auto_response_config("configs/auto_response.cfg")
+            ad_cfg = cfg_loader.load_auto_delivery_config("configs/auto_delivery.cfg")
+        except Exception as exc:  # noqa: BLE001 - бот при этом жив, просто со старым конфигом
+            self._append("err", f"Конфиг не перечитался: {exc}")
+            logging.getLogger("bot").debug("TRACEBACK", exc_info=True)
+            return {"applied": False, "restart": [], "reason": f"конфиг не перечитался: {exc}"}
+
+        restart = _restart_sections(cardinal.MAIN_CFG, main_cfg)
+        with self._lock:
+            cardinal.MAIN_CFG = main_cfg
+            cardinal.AR_CFG = ar_cfg
+            cardinal.RAW_AR_CFG = raw_ar
+            cardinal.AD_CFG = ad_cfg
+        if restart:
+            self._append("bot", "Конфиг применён; требует перезапуска бота: " + ", ".join(restart))
+        else:
+            self._append("bot", "Конфиг применён — изменения уже работают")
+        return {"applied": True, "restart": restart}
 
     def start(self) -> dict:
         """Запускает бота. Если уже работает — просто возвращает статус."""
@@ -287,6 +365,10 @@ class BotProcess:
         except Exception as exc:  # noqa: BLE001
             self._append("err", f"Ошибка бота: {exc}")
             logging.getLogger("bot").error("Бот упал: %s", exc, exc_info=True)
+        finally:
+            # Живой Cardinal существует только пока крутится поток бота:
+            # HTTP-слой по нему понимает, что бот остановлен.
+            self._cardinal = None
 
     # ------------------------------------------------------------------ #
     #  Журнал

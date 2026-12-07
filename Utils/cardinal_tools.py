@@ -345,10 +345,34 @@ def cache_old_users(old_users: dict[int, float]):
         f.write(json.dumps(old_users, ensure_ascii=False))
 
 
+def greetings_cooldown_days(raw) -> float:
+    """
+    Кулдаун приветствий в днях.
+
+    Старая панель подписывала поле как «Кулдаун, сек», но бот всегда умножал
+    значение на сутки — кто выставил 86400, тот отключил себе приветствия
+    примерно на 237 лет. Всё, что больше 3650 (≈10 лет в днях), считаем
+    секундами и пересчитываем: 86400 → 1 день.
+
+    :param raw: значение из конфига (строка или число).
+    :return: кулдаун в днях, 0 — кулдауна нет.
+    """
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+    if value <= 0:
+        return 0.0
+    if value > 3650:
+        value = value / (24 * 60 * 60)
+    return max(0.0, min(value, 3650.0))
+
+
 def load_old_users(greetings_cooldown: float) -> dict[int, float]:
     """
     Загружает из кэша список пользователей, которые уже писали на аккаунт.
 
+    :param greetings_cooldown: кулдаун в днях (:func:`greetings_cooldown_days`).
     :return: список ID чатов.
     """
     if not os.path.exists(f"storage/cache/old_users.json"):
@@ -361,7 +385,8 @@ def load_old_users(greetings_cooldown: float) -> dict[int, float]:
         return dict()
     # todo убрать позже, конвертация для старых версий кардинала
     if type(users) == list:
-        users = {user: time.time() for user in users}
+        # Метки времени нет — ставим 0 (кулдаун истёк), чат считается известным.
+        users = {user: 0.0 for user in users}
     else:
         users = {int(user): time_ for user, time_ in users.items() if
                  time.time() - time_ < greetings_cooldown * 24 * 60 * 60}

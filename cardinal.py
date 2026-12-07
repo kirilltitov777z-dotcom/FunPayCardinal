@@ -187,7 +187,8 @@ class Cardinal(object):
         self.greeting_threshold_chat_ids = set()  # ID чатов для последующего обновления  self.greeting_chat_id_threshold
         self.blacklist = cardinal_tools.load_blacklist()  # ЧС.
         self.old_users = cardinal_tools.load_old_users(
-            float(self.MAIN_CFG["Greetings"]["greetingsCooldown"]))  # Уже написавшие пользователи.
+            cardinal_tools.greetings_cooldown_days(
+                self.MAIN_CFG["Greetings"]["greetingsCooldown"]))  # Уже написавшие пользователи.
         self.greeting_chat_id_threshold = max(self.old_users.keys(), default=0)
         # пороговое значение для определения новых чатов (для приветствия)
 

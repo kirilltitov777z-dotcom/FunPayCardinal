@@ -288,6 +288,208 @@ def test_http_endpoints():
             server.server_close()
 
 
+def test_greetings_cooldown_units():
+    """Кулдаун приветствий: дни, а легаси-секунды пересчитываются сами."""
+    from Utils.cardinal_tools import greetings_cooldown_days
+
+    assert greetings_cooldown_days("2") == 2
+    assert greetings_cooldown_days(0) == 0
+    assert greetings_cooldown_days("") == 0
+    assert greetings_cooldown_days("abc") == 0
+    # Старая панель писала «Кулдаун, сек»: 86400 → сутки, а не 237 лет.
+    assert greetings_cooldown_days(86400) == 1
+    assert greetings_cooldown_days(172800) == 2
+
+
+def test_greetings_cooldown_validate_converts_legacy_seconds():
+    assert validate("Greetings", "greetingsCooldown", "2") == "2"
+    assert validate("Greetings", "greetingsCooldown", "0") == "0"
+    assert validate("Greetings", "greetingsCooldown", "86400") == "1"
+    for bad in ("3651", "90000", "-1", "abc"):
+        try:
+            validate("Greetings", "greetingsCooldown", bad)
+        except ConfigValueError:
+            continue
+        raise AssertionError(f"кулдаун принял {bad!r}")
+
+
+def _main_cfg(**patch):
+    """Конфиг как у бота, но из дефолтов first_setup с парой подмен."""
+    import configparser
+    from first_setup import default_config
+
+    parser = configparser.ConfigParser(delimiters=(":",), interpolation=None)
+    parser.optionxform = str
+    parser.read_dict({section: dict(fields) for section, fields in default_config.items()})
+    for path, value in patch.items():
+        section, field = path.split(".")
+        parser.set(section, field, value)
+    return parser
+
+
+def test_restart_sections_detection():
+    """Только настройки «жизни» бота требуют перезапуска, остальное — на лету."""
+    from app.bot import _restart_sections
+
+    base = _main_cfg()
+    assert _restart_sections(base, _main_cfg()) == []
+    # Мелочь — применяется сразу, бота дёргать не надо.
+    assert _restart_sections(base, _main_cfg(**{"FunPay.autoRaise": "1"})) == []
+    assert _restart_sections(base, _main_cfg(**{"Greetings.sendGreetings": "1"})) == []
+    # А аккаунт/прокси/Telegram/language пересобираются только при старте.
+    assert _restart_sections(base, _main_cfg(**{"FunPay.golden_key": "new"})) == ["FunPay.golden_key"]
+    assert _restart_sections(base, _main_cfg(**{"Proxy.enable": "1"})) == ["Proxy"]
+    assert _restart_sections(base, _main_cfg(**{"Telegram.enabled": "1"})) == ["Telegram.enabled"]
+    assert _restart_sections(base, _main_cfg(**{"Other.language": "en"})) == ["Other.language"]
+
+
+def test_plugins_api_requires_running_bot():
+    """Плагины и сброс приветствий отвечают внятно, когда бота нет."""
+    from app.server import serve
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        server = serve(host="127.0.0.1", port=0, cwd=ROOT,
+                       config_path=os.path.join(td, "_main.cfg"))
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{port}"
+        try:
+            status, body = _request(f"{base}/api/plugins")
+            assert status == 409 and "Бот не запущен" in body["error"], body
+
+            status, body = _request(f"{base}/api/greetings/reset", "POST")
+            assert status == 409 and "Бот не запущен" in body["error"], body
+
+            status, body = _request(f"{base}/api/plugins/toggle", "POST", {"uuid": "нет"})
+            assert status == 409, body
+
+            status, body = _request(f"{base}/api/plugins/delete", "POST", {"uuid": "нет"})
+            assert status == 409, body
+
+            # Загрузка без бота не должна оставлять мусор в plugins/.
+            req = urllib.request.Request(f"{base}/api/plugins/upload?name=x.py",
+                                         data=b"print(1)", method="POST")
+            req.add_header("Content-Type", "application/octet-stream")
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    status, body = resp.status, json.loads(resp.read() or b"{}")
+            except urllib.error.HTTPError as exc:
+                status = exc.code
+                body = json.loads(exc.read() or b"{}")
+            assert status == 409, body
+            assert not os.path.exists(os.path.join(ROOT, "plugins", "x.py")), "мусор остался"
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+class _FakeThread:
+    """Заглушка живого потока бота — Cardinal в тестах не поднимаем."""
+
+    def is_alive(self):
+        return True
+
+
+class _FakeCardinal:
+    def __init__(self):
+        self.plugins = {}
+        self.registered = []
+        self.old_users = {1: 100.0, 2: 200.0}
+        self.greeting_chat_id_threshold = 5
+        self.greeting_threshold_chat_ids = {3}
+
+    def add_handlers_from_plugin(self, module, uuid):
+        self.registered.append(uuid)
+
+    def toggle_plugin(self, uuid):
+        self.plugins[uuid].enabled = not self.plugins[uuid].enabled
+
+    def pin_plugin(self, uuid):
+        self.plugins[uuid].pinned = not self.plugins[uuid].pinned
+
+
+_DEMO_PLUGIN = """
+UUID = "12345678-1234-4234-8234-123456789abc"
+NAME = "Demo"
+VERSION = "1.0"
+DESCRIPTION = "тестовый плагин"
+CREDITS = "ollie"
+SETTINGS_PAGE = False
+BIND_TO_DELETE = None
+"""
+
+
+def test_upload_plugin_validation():
+    """Загрузка плагина: мусор отклоняется, файл не остаётся, валидный — подключается."""
+    import shutil
+    import tempfile
+    from app.server import AppContext, ConfigValueError
+
+    td = tempfile.mkdtemp()
+    old_cwd = os.getcwd()
+    os.environ["FPC_MOBILE"] = "1"
+    try:
+        ctx = AppContext(cwd=td, config_path=os.path.join(td, "_main.cfg"))
+        ctx.bot._thread = _FakeThread()
+        ctx.bot._cardinal = _FakeCardinal()
+        os.chdir(td)   # Cardinal читает plugins/ относительно рабочей папки
+
+        def expect_error(fn, why):
+            try:
+                fn()
+            except ConfigValueError:
+                return
+            raise AssertionError(f"принято без ошибки: {why}")
+
+        # Не .py и пустой файл.
+        expect_error(lambda: ctx.upload_plugin("note.txt", b"x"), "не-.py")
+        expect_error(lambda: ctx.upload_plugin("empty.py", b""), "пустой файл")
+        # Не utf-8 / бинарный мусор.
+        expect_error(lambda: ctx.upload_plugin("bin.py", b"\xff\xfe\x00"), "бинарь")
+        # Файл, помеченный noplug.
+        expect_error(lambda: ctx.upload_plugin("skip.py", b"# noplug\nUUID = 'x'"), "noplug")
+        # Сломанный синтаксис — файла остаться не должно.
+        expect_error(lambda: ctx.upload_plugin("broken.py", b"def ("), "синтаксис")
+        assert not os.path.exists(os.path.join(td, "plugins", "broken.py")), "битый файл остался"
+        # Нет UUID4.
+        expect_error(lambda: ctx.upload_plugin("nouuid.py", b"NAME = 'x'\n"), "нет UUID")
+
+        # Валидный плагин: сохранился, зарегистрирован, хендлеры подключены.
+        result = ctx.upload_plugin("demo_plugin.py", _DEMO_PLUGIN.encode())
+        assert result["plugin"]["name"] == "Demo", result
+        assert os.path.exists(os.path.join(td, "plugins", "demo_plugin.py"))
+        uuid = result["plugin"]["uuid"]
+        assert uuid in ctx.bot._cardinal.plugins
+        assert uuid in ctx.bot._cardinal.registered
+
+        # Второй раз с тем же именем — отказ, чужой файл не затирается.
+        expect_error(lambda: ctx.upload_plugin("demo_plugin.py", _DEMO_PLUGIN.encode()), "дубль имени")
+        # Тот же UUID в другом файле — тоже отказ, файл при этом подчищается.
+        expect_error(lambda: ctx.upload_plugin("other.py", _DEMO_PLUGIN.encode()), "дубль UUID")
+        assert not os.path.exists(os.path.join(td, "plugins", "other.py")), "дубль остался на диске"
+
+        # Включение/удаление по UUID.
+        item = ctx.plugin_action("toggle", uuid)["plugin"]
+        assert item["enabled"] is False
+        item = ctx.plugin_action("toggle", uuid)["plugin"]
+        assert item["enabled"] is True
+        ctx.plugin_action("delete", uuid)
+        assert uuid not in ctx.bot._cardinal.plugins
+        assert not os.path.exists(os.path.join(td, "plugins", "demo_plugin.py"))
+        expect_error(lambda: ctx.plugin_action("delete", uuid), "удаление несуществующего")
+
+        # Сброс приветствий: кулдаун и порог обнуляются — тест без ожидания суток.
+        assert ctx.greetings_reset()["ok"]
+        assert set(ctx.bot._cardinal.old_users.values()) == {0}
+        assert ctx.bot._cardinal.greeting_chat_id_threshold == 0
+        assert ctx.bot._cardinal.greeting_threshold_chat_ids == set()
+    finally:
+        os.chdir(old_cwd)
+        os.environ.pop("FPC_MOBILE", None)
+        shutil.rmtree(td, ignore_errors=True)
+
+
 def test_static_traversal_blocked():
     from app.server import serve
     import tempfile

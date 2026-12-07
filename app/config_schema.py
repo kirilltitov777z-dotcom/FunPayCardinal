@@ -87,7 +87,9 @@ SCHEMA: dict[str, dict] = {
             "sendGreetings": {"type": "toggle", "label": "Отправлять приветствие"},
             "greetingsText": {"type": "area", "label": "Текст приветствия",
                               "hint": "Переменные: $chat_name, $username"},
-            "greetingsCooldown": {"type": "number", "label": "Кулдаун, сек", "min": 0, "max": 86400},
+            "greetingsCooldown": {"type": "number", "label": "Кулдаун между приветствиями, дней",
+                                  "hint": "0 — без кулдауна; старые значения в секундах пересчитаются сами",
+                                  "min": 0, "max": 3650},
         },
     },
     "OrderConfirm": {
@@ -175,6 +177,14 @@ def validate(section: str, field: str, value: str) -> str:
             raise ConfigValueError(section, field, "ожидалось целое число")
         number = int(value)
         low, high = spec.get("min", 0), spec.get("max", 10**9)
+        # Старая панель подписывала кулдаун приветствий как «сек» — сохранение
+        # не должно падать на легаси-значении: 86400 сек → 1 день.
+        if section == "Greetings" and field == "greetingsCooldown" and number > high:
+            seconds_in_day = 24 * 60 * 60
+            if number % seconds_in_day == 0 and low <= number // seconds_in_day <= high:
+                number //= seconds_in_day
+            else:
+                raise ConfigValueError(section, field, f"диапазон: {low}–{high} (дней)")
         if not low <= number <= high:
             raise ConfigValueError(section, field, f"диапазон: {low}–{high}")
         return str(number)

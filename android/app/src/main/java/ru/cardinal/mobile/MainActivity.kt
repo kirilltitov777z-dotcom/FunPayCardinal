@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
@@ -37,6 +38,7 @@ import ru.cardinal.mobile.ui.CardinalTheme
 import ru.cardinal.mobile.ui.ChatsScreen
 import ru.cardinal.mobile.ui.ConfigScreen
 import ru.cardinal.mobile.ui.LogsScreen
+import ru.cardinal.mobile.ui.PluginsScreen
 import ru.cardinal.mobile.ui.StatusScreen
 import ru.cardinal.mobile.ui.TgScreen
 
@@ -47,6 +49,7 @@ private const val DEFAULT_SERVER = "http://127.0.0.1:8765"
 private enum class Tab(val title: String, val icon: ImageVector) {
     STATUS("Статус", Icons.Filled.Dashboard),
     CONFIG("Настройки", Icons.Filled.Tune),
+    PLUGINS("Плагины", Icons.Filled.Extension),
     LOGS("Журнал", Icons.Filled.Terminal),
     CHATS("Чаты", Icons.AutoMirrored.Filled.Chat),
     TG("Telegram", Icons.AutoMirrored.Filled.Send),
@@ -136,6 +139,7 @@ private fun AppShell(
                 )
 
                 Tab.CONFIG -> ConfigScreen(api)
+                Tab.PLUGINS -> PluginsScreen(api)
                 Tab.LOGS -> LogsScreen(api)
                 Tab.CHATS -> ChatsScreen(api)
                 Tab.TG -> TgScreen(api)

@@ -9,6 +9,7 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 /** Ошибка API: код HTTP, сообщение и — если сервер их прислал — ошибки по полям. */
 class ApiException(
@@ -59,21 +60,26 @@ class CardinalApi(serverUrl: String) {
                     conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                     OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
                 }
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-                val json = if (text.isBlank()) JSONObject() else runCatching { JSONObject(text) }.getOrDefault(JSONObject())
-
-                if (code !in 200..299) {
-                    val errors = json.optJSONArray("errors")?.let { parseErrors(it) } ?: emptyList()
-                    val message = json.optString("error").ifBlank { "HTTP $code" }
-                    throw ApiException(code, message, errors)
-                }
-                json
+                readJson(conn)
             } finally {
                 conn.disconnect()
             }
         }
+
+    /** Читает ответ и превращает ошибку в [ApiException] с текстом поля. */
+    private fun readJson(conn: HttpURLConnection): JSONObject {
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+        val json = if (text.isBlank()) JSONObject() else runCatching { JSONObject(text) }.getOrDefault(JSONObject())
+
+        if (code !in 200..299) {
+            val errors = json.optJSONArray("errors")?.let { parseErrors(it) } ?: emptyList()
+            val message = json.optString("error").ifBlank { "HTTP $code" }
+            throw ApiException(code, message, errors)
+        }
+        return json
+    }
 
     private fun parseErrors(arr: JSONArray): List<FieldError> = buildList {
         for (i in 0 until arr.length()) {
@@ -124,6 +130,33 @@ class CardinalApi(serverUrl: String) {
     suspend fun fpConnect(): JSONObject = post("/api/fp/connect")
 
     suspend fun configReload(): JSONObject = post("/api/config/reload")
+
+    // ------------------------------------------------------------------ //
+    //  Плагины
+    // ------------------------------------------------------------------ //
+
+    suspend fun plugins(): JSONObject = request("GET", "/api/plugins")
+
+    /** Загрузка плагина: тело — байты файла .py, имя файла — в query. */
+    suspend fun uploadPlugin(name: String, bytes: ByteArray): JSONObject =
+        withContext(Dispatchers.IO) {
+            val conn = open("POST", "/api/plugins/upload?name=" + URLEncoder.encode(name, "UTF-8"))
+            try {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/octet-stream")
+                conn.outputStream.use { it.write(bytes) }
+                readJson(conn)
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+    /** Действие над плагином: toggle | pin | delete. */
+    suspend fun pluginAction(action: String, uuid: String): JSONObject =
+        request("POST", "/api/plugins/$action", JSONObject().put("uuid", uuid))
+
+    /** Сброс кулдауна и порога приветствий — чтобы проверить приветствие сразу. */
+    suspend fun greetingsReset(): JSONObject = post("/api/greetings/reset")
 
     suspend fun chats(): JSONArray = request("GET", "/api/chats").getJSONArray("chats")
 

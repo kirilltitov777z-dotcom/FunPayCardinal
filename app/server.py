@@ -9,9 +9,11 @@ HTTP-сервер приложения.
 from __future__ import annotations
 
 import json
+import logging
 import mimetypes
 import os
 import re
+import sys
 import threading
 import time
 import traceback
@@ -21,6 +23,7 @@ from urllib.parse import urlparse, parse_qs
 
 from .bot import BotProcess
 from .config_io import ConfigStore, ConfigError
+from .config_schema import ConfigValueError
 from .fp import FunPayClient
 
 WEB_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -30,6 +33,22 @@ PUSH_INTERVAL = 2.0
 
 _CHAT_ID = re.compile(r"^/api/chats/(\d+)")
 
+logger = logging.getLogger("app")
+
+
+def _plugin_item(uuid: str, plugin: Any) -> dict:
+    """Плагин -> JSON для приложения."""
+    return {
+        "uuid": uuid,
+        "name": plugin.name,
+        "version": plugin.version,
+        "description": plugin.description,
+        "credits": plugin.credits,
+        "enabled": plugin.enabled,
+        "pinned": plugin.pinned,
+        "path": plugin.path,
+    }
+
 
 class NotConfigured(RuntimeError):
     """Чату не из чего работать: файла конфига ещё нет."""
@@ -38,6 +57,12 @@ class NotConfigured(RuntimeError):
 def _json(payload: Any, status: int = 200) -> tuple[int, str, bytes]:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     return status, "application/json; charset=utf-8", body
+
+
+def _value_error(exc: ConfigValueError) -> tuple[int, str, bytes]:
+    """Одно значение не прошло проверку — отвечаем текстом поля, а не стектрейсом."""
+    error = {"section": exc.section, "field": exc.field, "message": exc.message}
+    return _json({"error": exc.message, "errors": [error]}, 422)
 
 
 class AppContext:
@@ -103,6 +128,145 @@ class AppContext:
         with self._fp_lock:
             self._fp = None
 
+    def reload_bot_config(self) -> dict:
+        """Перечитывает конфиги с диска и отдаёт их живому боту (см. BotProcess.reload_config)."""
+        return self.bot.reload_config()
+
+    def plugins(self) -> dict:
+        """Список плагинов живого бота."""
+        cardinal = self.bot.cardinal
+        if cardinal is None:
+            raise NotConfigured("Бот не запущен — плагины доступны после старта")
+        items = [_plugin_item(uuid, plugin) for uuid, plugin in cardinal.plugins.items()]
+        items.sort(key=lambda i: (not i["pinned"], i["name"].lower()))
+        return {"plugins": items, "running": self.bot.running}
+
+    def upload_plugin(self, filename: str, data: bytes) -> dict:
+        """
+        Кладёт плагин в plugins/ и подключает его к живому боту.
+
+        Проверяет то же самое, что и загрузка через Telegram: разметку noplug,
+        UUID4, дубликат и синтаксис модуля. Невалидный файл удаляется —
+        мусор в папке плагинов ломает следующий старт бота.
+        """
+        cardinal = self.bot.cardinal
+        if cardinal is None:
+            raise NotConfigured("Бот не запущен — запустите его, чтобы загрузить плагин")
+
+        from cardinal import Cardinal, PluginData
+
+        name = os.path.basename(filename or "").strip()
+        if not name.lower().endswith(".py"):
+            raise ConfigValueError("-", "file", "плагин должен быть файлом .py")
+        name = re.sub(r"[^\w.\- ]", "_", name, flags=re.UNICODE).strip()
+        if not name or name == ".py":
+            raise ConfigValueError("-", "file", "не удалось определить имя файла")
+
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ConfigValueError("-", "file", "файл не в кодировке utf-8") from None
+        if "\x00" in text:
+            raise ConfigValueError("-", "file", "это не текстовый файл")
+
+        folder = os.path.join(self.cwd, "plugins")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, name)
+        # Файл с таким именем уже есть — не затираем чужой плагин молча.
+        if os.path.exists(path):
+            raise ConfigValueError("-", "file", f"файл {name} уже существует — переименуйте плагин")
+
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+        def discard(reason: str) -> None:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            raise ConfigValueError("-", "file", reason)
+
+        try:
+            if not Cardinal.is_plugin(name):
+                discard("файл отмечен как noplug — он не для запуска")
+            if "plugins" not in sys.path:
+                sys.path.append("plugins")
+            module, fields = Cardinal.load_plugin(name)
+        except ConfigValueError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - синтаксис/импорты плагина
+            logging.getLogger("plugins").debug("TRACEBACK", exc_info=True)
+            discard(f"плагин не загрузился: {exc.__class__.__name__}: {exc}")
+
+        uuid = str(fields.get("UUID", ""))
+        if not Cardinal.is_uuid_valid(uuid):
+            discard("у плагина нет валидного UUID4")
+        if uuid in cardinal.plugins:
+            discard(f"плагин с UUID {uuid} уже загружен")
+
+        plugin = PluginData(fields["NAME"], fields["VERSION"], fields["DESCRIPTION"], fields["CREDITS"], uuid,
+                            f"plugins/{name}", module, fields["SETTINGS_PAGE"], fields["BIND_TO_DELETE"],
+                            True, False)
+        cardinal.plugins[uuid] = plugin
+        try:
+            cardinal.add_handlers_from_plugin(module, uuid)
+        except Exception:  # noqa: BLE001 - хендлеры не должны ломать загрузку
+            logging.getLogger("plugins").debug("TRACEBACK", exc_info=True)
+
+        logging.getLogger("plugins").info("Плагин загружен: %s v%s (%s)", plugin.name, plugin.version, name)
+        return {"plugin": _plugin_item(uuid, plugin), "running": self.bot.running}
+
+    def plugin_action(self, action: str, uuid: str) -> dict:
+        """Включает/выключает, закрепляет/открепляет или удаляет плагин."""
+        cardinal = self.bot.cardinal
+        if cardinal is None:
+            raise NotConfigured("Бот не запущен")
+        if uuid not in cardinal.plugins:
+            raise ConfigValueError("-", "uuid", "плагин не найден — обновите список")
+        plugin = cardinal.plugins[uuid]
+
+        if action == "toggle":
+            cardinal.toggle_plugin(uuid)
+        elif action == "pin":
+            cardinal.pin_plugin(uuid)
+        elif action == "delete":
+            if plugin.delete_handler:
+                try:
+                    plugin.delete_handler(cardinal, None)
+                except Exception:  # noqa: BLE001
+                    logging.getLogger("plugins").debug("TRACEBACK", exc_info=True)
+            if os.path.exists(plugin.path):
+                os.remove(plugin.path)
+            # Хендлеры остаются в списках, но run_handlers пропускает всё,
+            # чего нет в cardinal.plugins — чистить их руками не нужно.
+            cardinal.plugins.pop(uuid, None)
+            logging.getLogger("plugins").info("Плагин удалён: %s", plugin.name)
+            return {"ok": True, "uuid": uuid}
+        else:
+            raise ConfigValueError("-", "action", "неизвестное действие")
+
+        return {"plugin": _plugin_item(uuid, cardinal.plugins[uuid]), "running": self.bot.running}
+
+    def greetings_reset(self) -> dict:
+        """
+        Сбрасывает кулдаун и порог приветствий — чтобы проверить приветствие
+        сразу, а не через сутки.
+        """
+        cardinal = self.bot.cardinal
+        if cardinal is None:
+            raise NotConfigured("Бот не запущен")
+        for chat_id in list(cardinal.old_users):
+            cardinal.old_users[chat_id] = 0
+        cardinal.greeting_chat_id_threshold = 0
+        cardinal.greeting_threshold_chat_ids = set()
+        try:
+            from Utils import cardinal_tools
+            cardinal_tools.cache_old_users(cardinal.old_users)
+        except Exception:  # noqa: BLE001 - кэш не должен ломать сброс
+            logging.getLogger("bot").debug("TRACEBACK", exc_info=True)
+        logging.getLogger("bot").info("Кулдаун приветствий сброшен")
+        return {"ok": True}
+
 
 class Handler(BaseHTTPRequestHandler):
     ctx: AppContext  # подставляется при создании сервера
@@ -139,6 +303,13 @@ class Handler(BaseHTTPRequestHandler):
             return data if isinstance(data, dict) else {}
         except (ValueError, UnicodeDecodeError):
             return {}
+
+    def _raw_body(self) -> bytes:
+        """Сырое тело запроса — для загрузки файлов (плагинов)."""
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            return b""
+        return self.rfile.read(length)
 
     # -------------------------------------------------------------- #
     #  Роутер
@@ -207,6 +378,8 @@ class Handler(BaseHTTPRequestHandler):
                                         else {"items": [], "seq": 0}))
             if path == "/api/events":
                 return self._stream()
+            if path == "/api/plugins":
+                return self._send(_json(self.ctx.plugins()))
             if _CHAT_ID.match(path) and path.endswith("/messages"):
                 return self._send(_json({"error": "метод не поддерживается"}, 405))
             if _CHAT_ID.match(path):
@@ -215,6 +388,8 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/"):
                 return self._send(_json({"error": "не найдено"}, 404))
             return self._static(path)
+        except ConfigValueError as exc:
+            return self._send(_value_error(exc))
         except ValueError as exc:
             return self._send(_json({"error": str(exc)}, 400))
         except Exception as exc:  # noqa: BLE001
@@ -234,7 +409,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(_json({"account": self.ctx.fp.connect()}))
             if path == "/api/config/reload":
                 self.ctx.reset_fp()
-                return self._send(_json({"ok": True}))
+                return self._send(_json({"ok": True, "reload": self.ctx.reload_bot_config()}))
+            if path == "/api/greetings/reset":
+                return self._send(_json(self.ctx.greetings_reset()))
+            if path == "/api/plugins/upload":
+                name = parse_qs(url.query).get("name", [""])[0]
+                data = self._raw_body()
+                if not data:
+                    return self._send(_json({"error": "файл пустой"}, 400))
+                return self._send(_json(self.ctx.upload_plugin(name, data)))
+            if path in ("/api/plugins/toggle", "/api/plugins/pin", "/api/plugins/delete"):
+                payload = self._body()
+                action = path.rsplit("/", 1)[1]
+                return self._send(_json(self.ctx.plugin_action(action, str(payload.get("uuid", "")))))
             if path == "/api/tg/send":
                 from . import tgbridge
                 bridge = tgbridge.current()
@@ -255,6 +442,8 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/"):
                 return self._send(_json({"error": "не найдено"}, 404))
             return self._send(_json({"error": "метод не поддерживается"}, 405))
+        except ConfigValueError as exc:
+            return self._send(_value_error(exc))
         except ConfigError as exc:
             return self._send(_json({"error": str(exc), "errors": exc.errors}, 422))
         except ValueError as exc:
@@ -269,13 +458,18 @@ class Handler(BaseHTTPRequestHandler):
                 payload = self._body()
                 result = self.ctx.config.write_raw(str(payload.get("raw", "")))
                 self.ctx.reset_fp()
+                # Конфиг применяется к живому боту сразу, без перезапуска.
+                result["reload"] = self.ctx.reload_bot_config()
                 return self._send(_json(result))
             if path != "/api/config":
                 return self._send(_json({"error": "не найдено"}, 404))
             payload = self._body()
             result = self.ctx.config.write(payload.get("values", {}))
             self.ctx.reset_fp()          # конфиг мог смениться — пересоздаём клиента
+            result["reload"] = self.ctx.reload_bot_config()
             return self._send(_json(result))
+        except ConfigValueError as exc:
+            return self._send(_value_error(exc))
         except ConfigError as exc:
             return self._send(_json({"error": str(exc), "errors": exc.errors}, 422))
         except ValueError as exc:

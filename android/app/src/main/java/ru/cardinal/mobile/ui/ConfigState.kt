@@ -139,12 +139,25 @@ object ConfigState {
         edit(section, field, value)
         val payload = JSONObject().put(section, JSONObject().put(field, value))
         try {
-            api.saveConfig(payload)
+            val res = api.saveConfig(payload)
             fieldErrors = fieldErrors.filterNot { it.first == "$section.$field" }
             savedAt = System.currentTimeMillis()
+            restartNote(res)?.let { message = it }
         } catch (e: Exception) {
             message = e.message ?: "не удалось сохранить $field"
         }
+    }
+
+    /**
+     * Сервер применяет конфиг к живому боту сразу, но часть настроек
+     * (аккаунт, прокси, Telegram) физически пересобирается только при
+     * старте — тогда об этом надо сказать, а не молчать.
+     */
+    private fun restartNote(res: JSONObject): String? {
+        val restart = res.optJSONObject("reload")?.optJSONArray("restart") ?: return null
+        if (restart.length() == 0) return null
+        val items = buildList { for (i in 0 until restart.length()) add(restart.optString(i)) }
+        return "Сохранено; бот перезапустите — не подхватилось: ${items.joinToString(", ")}"
     }
 
     /** Сохранение всех изменённых текстовых полей (кнопка «Сохранить»). */
@@ -156,10 +169,10 @@ object ConfigState {
             payload.put(sec, obj)
         }
         return try {
-            api.saveConfig(payload)
+            val res = api.saveConfig(payload)
             api.configReload()
             fieldErrors = emptyList()
-            message = "Конфиг сохранён"
+            message = restartNote(res) ?: "Конфиг сохранён"
             savedAt = System.currentTimeMillis()
             true
         } catch (e: ru.cardinal.mobile.net.ApiException) {
