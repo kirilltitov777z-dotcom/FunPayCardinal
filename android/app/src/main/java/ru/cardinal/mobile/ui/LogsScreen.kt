@@ -2,6 +2,7 @@ package ru.cardinal.mobile.ui
 
 import android.os.Handler
 import android.os.Looper
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,12 +39,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.json.JSONArray
-import org.json.JSONObject
 import ru.cardinal.mobile.net.CardinalApi
-import ru.cardinal.mobile.ui.ErrRed
-import ru.cardinal.mobile.ui.OkGreen
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -54,9 +54,21 @@ private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 private fun levelColor(level: String): Color = when (level) {
     "err" -> ErrRed
     "bot" -> OkGreen
+    "warn" -> WarnAmber
     else -> Color.Unspecified
 }
 
+private fun levelTag(level: String): String = when (level) {
+    "err" -> "ERR"
+    "bot" -> "BOT"
+    "warn" -> "WRN"
+    else -> "OUT"
+}
+
+/**
+ * Журнал в «терминальном» виде: моноширинный поток на почти чёрной панели,
+ * цветные теги уровней, живой статус потока в шапке.
+ */
 @Composable
 fun LogsScreen(api: CardinalApi) {
     val scope = rememberCoroutineScope()
@@ -102,7 +114,11 @@ fun LogsScreen(api: CardinalApi) {
             },
             actions = {
                 IconButton(onClick = { lines = emptyList() }) {
-                    Icon(Icons.Filled.Delete, contentDescription = "Очистить")
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = "Очистить",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 IconButton(
                     onClick = {
@@ -115,7 +131,11 @@ fun LogsScreen(api: CardinalApi) {
                         }
                     },
                 ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Обновить")
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = "Обновить",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
                 }
             },
         )
@@ -123,12 +143,12 @@ fun LogsScreen(api: CardinalApi) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 14.dp),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -141,7 +161,7 @@ fun LogsScreen(api: CardinalApi) {
                 )
                 Text(
                     "последние 500 строк",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -155,30 +175,48 @@ fun LogsScreen(api: CardinalApi) {
                     )
                 }
             } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    shape = MaterialTheme.shapes.large,
+                    color = Color(0xFF08080B),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
-                    items(lines, key = { it.ts.toString() + it.hashCode() }) { line ->
-                        val color = levelColor(line.level)
-                        Row {
-                            Text(
-                                timeFormat.format(Date((line.ts * 1000).toLong())),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                line.text,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = if (color == Color.Unspecified) MaterialTheme.colorScheme.onSurface else color,
-                            )
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        items(lines, key = { it.ts.toString() + it.hashCode() }) { line ->
+                            val color = levelColor(line.level)
+                            Row {
+                                Text(
+                                    timeFormat.format(Date((line.ts * 1000).toLong())),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    levelTag(line.level),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (color == Color.Unspecified) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else color,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    line.text,
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (color == Color.Unspecified) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else color,
+                                )
+                            }
                         }
                     }
                 }

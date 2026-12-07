@@ -1,5 +1,6 @@
 package ru.cardinal.mobile.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +29,8 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,9 +48,9 @@ import kotlinx.coroutines.launch
 import ru.cardinal.mobile.net.CardinalApi
 
 /**
- * Полные настройки Кардинала — все секции ``_main.cfg`` с вкладками,
- * как в веб-панели. Состояние живёт в [ConfigState] (переживает уход
- * на другие экраны), тумблеры сохраняются на сервер сразу при переключении.
+ * Полные настройки Кардинала — все секции `_main.cfg` с вкладками-пилюлями.
+ * Кнопки сохранения вынесены в закреплённую нижнюю панель: они больше не
+ * уезжают за конец длинного списка полей. Состояние живёт в [ConfigState].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,9 +78,6 @@ fun ConfigScreen(api: CardinalApi) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        // ---------------------------------------------------------- //
-        //  Шапка: заголовок + переключатель «как есть»
-        // ---------------------------------------------------------- //
         AppTopBar(
             title = "Настройки",
             subtitle = if (rawMode) "файл _main.cfg целиком" else "секции конфига Кардинала",
@@ -101,8 +102,8 @@ fun ConfigScreen(api: CardinalApi) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 sections.forEach { sec ->
                     FilterChip(
@@ -110,9 +111,16 @@ fun ConfigScreen(api: CardinalApi) {
                         onClick = { selected = sec.key },
                         label = { Text(sec.title, style = MaterialTheme.typography.labelMedium) },
                         shape = RoundedCornerShape(50),
+                        border = BorderStroke(
+                            1.dp,
+                            if (sec.key == current?.key) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outlineVariant,
+                        ),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primary,
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
                     )
                 }
@@ -131,7 +139,7 @@ fun ConfigScreen(api: CardinalApi) {
             when {
                 ConfigState.loading && !ConfigState.loaded -> EmptyHint("Загружаю настройки…")
 
-                rawMode -> Column(Modifier.padding(12.dp)) {
+                rawMode -> Column(Modifier.padding(14.dp)) {
                     OutlinedTextField(
                         value = rawText,
                         onValueChange = { rawText = it },
@@ -140,6 +148,7 @@ fun ConfigScreen(api: CardinalApi) {
                             .height(340.dp),
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         label = { Text("_main.cfg") },
+                        shape = RoundedCornerShape(14.dp),
                     )
                     Spacer(Modifier.height(10.dp))
                     AccentButton("Сохранить файл", enabled = !saving, modifier = Modifier.fillMaxWidth()) {
@@ -165,7 +174,7 @@ fun ConfigScreen(api: CardinalApi) {
                     current.desc?.let {
                         Text(
                             it,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -196,7 +205,9 @@ fun ConfigScreen(api: CardinalApi) {
                         GhostButton(
                             if (saving) "Сбрасываю…" else "Сбросить кулдаун приветствий",
                             enabled = !saving,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp),
                         ) {
                             scope.launch {
                                 saving = true
@@ -212,13 +223,22 @@ fun ConfigScreen(api: CardinalApi) {
                     }
                 }
             }
+            Spacer(Modifier.height(8.dp))
+        }
 
-            if (!rawMode && ConfigState.loaded) {
-                Spacer(Modifier.height(4.dp))
+        // ---------------------------------------------------------- //
+        //  Закреплённая панель действий
+        // ---------------------------------------------------------- //
+        if (!rawMode && ConfigState.loaded) {
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .navigationBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     AccentButton(
@@ -234,7 +254,6 @@ fun ConfigScreen(api: CardinalApi) {
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -242,25 +261,13 @@ fun ConfigScreen(api: CardinalApi) {
 @Composable
 private fun RawModeSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Как есть", style = MaterialTheme.typography.labelMedium)
-        Spacer(Modifier.width(6.dp))
-        androidx.compose.material3.Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
-@Composable
-fun EmptyHint(text: String) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(32.dp),
-        contentAlignment = Alignment.Center,
-    ) {
         Text(
-            text,
-            style = MaterialTheme.typography.bodyMedium,
+            "Как есть",
+            style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Spacer(Modifier.width(6.dp))
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 
@@ -287,10 +294,11 @@ private fun FieldRow(
             onValueChange = onChange,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 3.dp),
+                .padding(horizontal = 14.dp, vertical = 3.dp),
             label = { Text(spec.label) },
             isError = isError,
             singleLine = true,
+            shape = RoundedCornerShape(14.dp),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )
 
@@ -305,7 +313,7 @@ private fun FieldRow(
                 onValueChange = onChange,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 3.dp),
+                    .padding(horizontal = 14.dp, vertical = 3.dp),
                 label = { Text(spec.label) },
                 placeholder = placeholder,
                 isError = isError,
@@ -313,6 +321,7 @@ private fun FieldRow(
                 singleLine = spec.type != "area",
                 minLines = if (spec.type == "area") 2 else 1,
                 maxLines = if (spec.type == "area") 6 else 1,
+                shape = RoundedCornerShape(14.dp),
             )
         }
     }
@@ -321,7 +330,7 @@ private fun FieldRow(
 @Composable
 private fun SelectRow(spec: FieldSpec, value: String, isError: Boolean, onChange: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    Column(Modifier.padding(vertical = 3.dp)) {
+    Column(Modifier.padding(horizontal = 14.dp, vertical = 3.dp)) {
         Box {
             OutlinedTextField(
                 value = spec.options.firstOrNull { it.first == value }?.second ?: value,
@@ -330,6 +339,7 @@ private fun SelectRow(spec: FieldSpec, value: String, isError: Boolean, onChange
                 isError = isError,
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(spec.label) },
+                shape = RoundedCornerShape(14.dp),
                 trailingIcon = {
                     Icon(
                         imageVector = if (expanded) Icons.Filled.Check else Icons.Filled.KeyboardArrowDown,

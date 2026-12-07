@@ -3,6 +3,8 @@ package ru.cardinal.mobile.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +41,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -58,7 +62,7 @@ private fun tsText(ts: Long): String =
 /**
  * Чат с Telegram-ботом Кардинала: сообщения хранит и показывает мост
  * в движке (app/tgbridge.py), поэтому второй поллинг нигде не конфликтует.
- * Режим «В приложении» / «В Telegram» — на выбор.
+ * Свои реплики — в фирменном градиенте справа, чужие — на графите слева.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -144,13 +148,17 @@ fun TgScreen(api: CardinalApi) {
             },
             actions = {
                 IconButton(onClick = { openTelegram() }) {
-                    Icon(Icons.Filled.OpenInNew, contentDescription = "Открыть Telegram")
+                    Icon(
+                        Icons.Filled.OpenInNew,
+                        contentDescription = "Открыть Telegram",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
                 }
             },
         )
 
         CardSection(
-            title = "Telegram",
+            title = "Мост",
             subtitle = when {
                 tg == null -> "Движок запускается…"
                 enabled && username.isNotBlank() -> "Бот @$username"
@@ -173,7 +181,8 @@ fun TgScreen(api: CardinalApi) {
                         prefs.edit().putBoolean(KEY_TG_EXTERNAL, false).apply()
                     },
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                ) { Text("В приложении", style = MaterialTheme.typography.labelMedium) }
+                    label = { Text("В приложении", style = MaterialTheme.typography.labelMedium) },
+                )
                 SegmentedButton(
                     selected = external,
                     onClick = {
@@ -181,10 +190,11 @@ fun TgScreen(api: CardinalApi) {
                         prefs.edit().putBoolean(KEY_TG_EXTERNAL, true).apply()
                     },
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                ) { Text("В Telegram", style = MaterialTheme.typography.labelMedium) }
+                    label = { Text("В Telegram", style = MaterialTheme.typography.labelMedium) },
+                )
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AccentButton(
                     "Открыть Telegram",
@@ -245,8 +255,8 @@ fun TgScreen(api: CardinalApi) {
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                        .padding(horizontal = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     if (messages.isEmpty()) {
                         item {
@@ -276,7 +286,7 @@ fun TgScreen(api: CardinalApi) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -286,6 +296,7 @@ fun TgScreen(api: CardinalApi) {
                         modifier = Modifier.weight(1f),
                         placeholder = { Text("Сообщение боту") },
                         maxLines = 3,
+                        shape = RoundedCornerShape(16.dp),
                     )
                     AccentButton("Отправить", enabled = !sending && input.isNotBlank()) { send() }
                 }
@@ -304,23 +315,43 @@ private fun TgBubble(msg: JSONObject) {
         horizontalArrangement = if (out) Arrangement.End else Arrangement.Start,
     ) {
         Surface(
-            color = if (out) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surfaceVariant,
+            color = Color.Transparent,
             shape = RoundedCornerShape(
-                topStart = 14.dp,
-                topEnd = 14.dp,
-                bottomStart = if (out) 14.dp else 4.dp,
-                bottomEnd = if (out) 4.dp else 14.dp,
+                topStart = 16.dp,
+                topEnd = 16.dp,
+                bottomStart = if (out) 16.dp else 5.dp,
+                bottomEnd = if (out) 5.dp else 16.dp,
+            ),
+            border = if (out) null else BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant,
             ),
             modifier = Modifier.widthIn(max = 300.dp),
         ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Text(text, style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(2.dp))
+            Column(
+                modifier = Modifier
+                    .background(
+                        if (out) Brush.horizontalGradient(listOf(AccentHot, AccentDeep))
+                        else Brush.horizontalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.surfaceVariant,
+                                MaterialTheme.colorScheme.surface,
+                            ),
+                        ),
+                    )
+                    .padding(horizontal = 13.dp, vertical = 9.dp),
+            ) {
+                Text(
+                    text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (out) Color.White else MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(3.dp))
                 Text(
                     (if (out) "вы · " else "") + tsText(ts),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (out) Color.White.copy(alpha = 0.75f)
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
