@@ -185,8 +185,14 @@ fun HeroCard(
     ) {
         Column(
             Modifier.background(
+                // Градиент строится из палитры темы: в тёмной — глубокий
+                // кармин, в светлой — контейнер акцента, текст читается в обеих.
                 Brush.linearGradient(
-                    listOf(Color(0xFF2A0A11), Color(0xFF160509), MaterialTheme.colorScheme.surface),
+                    listOf(
+                        MaterialTheme.colorScheme.primaryContainer,
+                        MaterialTheme.colorScheme.surfaceVariant,
+                        MaterialTheme.colorScheme.surface,
+                    ),
                 ),
             ),
         ) {

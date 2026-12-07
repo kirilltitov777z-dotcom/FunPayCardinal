@@ -178,7 +178,7 @@ fun LogsScreen(api: CardinalApi) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     shape = MaterialTheme.shapes.large,
-                    color = Color(0xFF08080B),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     LazyColumn(
