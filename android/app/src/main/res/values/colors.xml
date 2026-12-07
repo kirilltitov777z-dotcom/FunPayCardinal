@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Красная иконка Кардинала остаётся. -->
-    <color name="ic_launcher_background">#C4162B</color>
+    <color name="ic_launcher_background">#0067C0</color>
     <color name="status_bar">#F3F3F3</color>
 </resources>
