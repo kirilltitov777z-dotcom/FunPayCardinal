@@ -85,9 +85,10 @@ private fun displayName(context: Context, uri: Uri): String? =
     }
 
 /**
- * Плагины: сверху плитки со сводкой (всего / включено / бот), ниже список,
- * загрузка .py с телефона, включение, закрепление и удаление. Тап по
- * плагину открывает его карточку — описание, автор, команды и настройки.
+ * Плагины: список, загрузка .py с телефона, включение/выключение,
+ * закрепление и удаление. Тап по плагину открывает его карточку —
+ * описание, автор, команды и настройки. Раньше всё это жило только
+ * в Telegram-ПУ.
  */
 @Composable
 fun PluginsScreen(api: CardinalApi) {
@@ -150,8 +151,6 @@ fun PluginsScreen(api: CardinalApi) {
         }
     }
 
-    val enabledCount = items.count { it.enabled }
-
     Column(Modifier.fillMaxSize()) {
         if (selected == null) {
             AppTopBar(
@@ -160,11 +159,7 @@ fun PluginsScreen(api: CardinalApi) {
                 else "бот не запущен — плагин стартует вместе с ним",
                 actions = {
                     IconButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy) {
-                        Icon(
-                            Icons.Filled.Upload,
-                            contentDescription = "Загрузить плагин",
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
+                        Icon(Icons.Filled.Upload, contentDescription = "Загрузить плагин")
                     }
                 },
             )
@@ -201,34 +196,9 @@ fun PluginsScreen(api: CardinalApi) {
                     EmptyHint("Сервер не отвечает — проверьте вкладку «Статус»")
 
                 items.isEmpty() ->
-                    EmptyHint("Плагинов нет. Нажмите «Загрузить» вверху и выберите файл с телефона")
+                    EmptyHint("Плагинов нет — нажмите «Загрузить» вверху")
 
                 else -> {
-                    // Сводка: три плитки вместо строки-пояснения.
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        StatTile(
-                            label = "Всего",
-                            value = items.size.toString(),
-                            modifier = Modifier.weight(1f),
-                        )
-                        StatTile(
-                            label = "Включено",
-                            value = enabledCount.toString(),
-                            tint = OkGreen,
-                            modifier = Modifier.weight(1f),
-                        )
-                        StatTile(
-                            label = "Бот",
-                            value = if (running) "работает" else "стоп",
-                            tint = if (running) OkGreen else WarnAmber,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
                     items.forEach { item ->
                         key(item.uuid) {
                             PluginCard(
@@ -267,7 +237,7 @@ private fun PluginCard(
         if (plugin.pinned) KeyValue("Порядок", "закреплён сверху")
         if (plugin.commands.isNotEmpty()) KeyValue("Команд", plugin.commands.size.toString())
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AccentButton(
                 if (plugin.enabled) "Выключить" else "Включить",
@@ -324,7 +294,7 @@ private fun PluginDetail(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 3.dp),
+                        .padding(vertical = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
@@ -365,7 +335,7 @@ private fun PluginDetail(
             onCheckedChange = { onAction("pin") },
         )
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         GhostButton(
             if (confirmDelete) "Точно удалить?" else "Удалить плагин",
             enabled = !busy,

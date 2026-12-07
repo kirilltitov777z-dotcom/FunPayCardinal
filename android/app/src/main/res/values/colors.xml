@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Акцент редизайна: киноварь Кардинала вместо синего. -->
+    <!-- Красная иконка Кардинала остаётся. -->
     <color name="ic_launcher_background">#C4162B</color>
-    <color name="status_bar">#F6F3F3</color>
-    <color name="status_bar_dark">#09090D</color>
+    <color name="status_bar">#F3F3F3</color>
 </resources>
