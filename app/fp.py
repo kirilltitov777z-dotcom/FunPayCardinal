@@ -87,10 +87,13 @@ class FunPayClient:
     def connected(self) -> bool:
         return self._account is not None and self._account.is_initiated
 
-    def connect(self) -> dict:
+    def connect(self, load_catalog: bool = False) -> dict:
         """
         (Пере)создаёт аккаунт и авторизуется.
 
+        :param load_catalog: тянуть каталог игр — для кнопки «Подключить» он
+            не нужен: первый запрос и так подтверждает ключ, а каталог на
+            телефоне грузится заметно дольше и упирался в таймаут.
         :return: словарь профиля.
         """
         with self._lock:
@@ -104,7 +107,7 @@ class FunPayClient:
                 locale=self._locale,
                 client_name=self._client_name,
             )
-            account.get()
+            account.get(load_catalog=load_catalog)
             self._account = account
             self._profile = {
                 "id": account.id,

@@ -43,8 +43,9 @@ private fun uptimeText(seconds: Double): String {
 }
 
 /**
- * Главный экран: сервер, бот, аккаунт, система. Всё компактно —
- * одна карточка на блок, минимум воздуха, понятные подписи.
+ * Главный экран: сервер, бот, аккаунт, система. Ошибка показывается
+ * внутри карточки, которая её и вызвала — так её видно сразу, а не
+ * где-то выше по странице.
  */
 @Composable
 fun StatusScreen(
@@ -56,19 +57,22 @@ fun StatusScreen(
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<JSONObject?>(null) }
     var sys by remember { mutableStateOf<JSONObject?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var engineError by remember { mutableStateOf<String?>(null) }
+    var botError by remember { mutableStateOf<String?>(null) }
+    var fpError by remember { mutableStateOf<String?>(null) }
+    var connecting by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var urlField by remember { mutableStateOf(serverUrl) }
     var showUrl by remember { mutableStateOf(false) }
 
     suspend fun refresh(silent: Boolean = false) {
         if (!silent) busy = true
-        error = null
+        engineError = null
         try {
             status = api.status()
             sys = runCatching { api.sysInfo() }.getOrNull()
         } catch (e: Exception) {
-            error = e.message ?: "сервер не отвечает"
+            engineError = e.message ?: "сервер не отвечает"
         }
         busy = false
     }
@@ -86,10 +90,11 @@ fun StatusScreen(
         }
     }
 
-    fun act(name: String) {
+    /** Общая логика действий; [onError] получает текст ошибки в свою карточку. */
+    fun act(name: String, onError: (String?) -> Unit) {
         scope.launch {
             busy = true
-            error = null
+            onError(null)
             try {
                 when (name) {
                     "stop", "restart" -> {
@@ -111,9 +116,26 @@ fun StatusScreen(
                 }
                 refresh()
             } catch (e: Exception) {
-                error = e.message ?: "ошибка"
+                onError(e.message ?: "ошибка")
                 busy = false
             }
+        }
+    }
+
+    fun connect() {
+        scope.launch {
+            busy = true
+            connecting = true
+            fpError = null
+            try {
+                api.fpConnect()
+                api.configReload()
+                refresh()
+            } catch (e: Exception) {
+                fpError = e.message ?: "не удалось подключить"
+                busy = false
+            }
+            connecting = false
         }
     }
 
@@ -123,174 +145,195 @@ fun StatusScreen(
     val running = bot?.optBoolean("running") ?: false
     val engineAlive = engine.isRunning()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-    ) {
-        // ---------------------------------------------------------- //
-        //  Движок + сервер
-        // ---------------------------------------------------------- //
-        CardSection(
-            title = "Движок",
-            subtitle = if (engineAlive) "Работает в фоне — не закрывается с приложением"
-            else "Не запущен — откройте приложение",
-            trailing = {
-                when {
-                    error != null && !engineAlive -> StatusPill("нет связи", ErrRed)
-                    engineAlive -> StatusPill("живой", OkGreen)
-                    else -> StatusPill("выключен", MaterialTheme.colorScheme.outline)
-                }
-            },
-        ) {
-            engine.enginePid()?.let { pid -> KeyValue("Процесс", "PID $pid") }
-            if (configExists) KeyValue("Конфиг", "configs/_main.cfg") else {
-                Text(
-                    "Конфиг не создан — заполните его во вкладке «Настройки»",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-
-            error?.let {
-                Spacer(Modifier.height(6.dp))
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            }
-
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AccentButton(
-                    if (engineAlive) "Перезапустить движок" else "Запустить движок",
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f),
-                ) { act(if (engineAlive) "restart" else "start") }
-                GhostButton("Адрес", enabled = !busy) { showUrl = !showUrl }
-            }
-
-            if (showUrl) {
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = urlField,
-                        onValueChange = { urlField = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        label = { Text("URL сервера") },
-                        placeholder = { Text("http://127.0.0.1:8765") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    AccentButton("ОК", enabled = !busy) {
-                        val normalized = urlField.trim().ifBlank { serverUrl }
-                        if (normalized != serverUrl) {
-                            api.setServer(normalized)
-                            onServerUrlChange(normalized)
-                        } else {
-                            scope.launch { refresh() }
-                        }
-                    }
-                }
-            }
-        }
-
-        // ---------------------------------------------------------- //
-        //  Бот
-        // ---------------------------------------------------------- //
-        CardSection(
-            title = "Бот",
-            trailing = {
-                when {
-                    running -> StatusPill("работает", OkGreen)
-                    bot != null && bot.optBoolean("wanted") -> StatusPill("остановлен", ErrRed)
-                    else -> StatusPill("не запущен", MaterialTheme.colorScheme.outline)
-                }
-            },
-        ) {
-            if (bot != null) {
-                KeyValue("PID", bot.opt("pid")?.toString() ?: "—")
-                KeyValue(
-                    "Аптайм",
-                    if (running) uptimeText(bot.optDouble("uptime", 0.0)) else "—",
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AccentButton("Запустить", enabled = !busy && !running, modifier = Modifier.weight(1f)) { act("start") }
-                GhostButton("Стоп", enabled = !busy && running, modifier = Modifier.weight(1f)) { act("stop") }
-                GhostButton("Рестарт", enabled = !busy && running, modifier = Modifier.weight(1f)) { act("restart") }
-            }
-        }
-
-        // ---------------------------------------------------------- //
-        //  Аккаунт FunPay
-        // ---------------------------------------------------------- //
-        val username = account?.optString("username").orEmpty()
-        CardSection(
-            title = "Аккаунт FunPay",
-            subtitle = if (username.isBlank()) "Нужен для чатов и автовыдачи" else null,
-            trailing = {
-                when {
-                    username.isNotBlank() -> StatusPill("подключён", OkGreen)
-                    else -> StatusPill("не подключён", MaterialTheme.colorScheme.outline)
-                }
-            },
-        ) {
-            if (username.isNotBlank()) {
-                KeyValue("Имя", username)
-                account?.optLong("id", 0L)?.takeIf { it > 0 }?.let { KeyValue("ID", it.toString()) }
-                if (account?.optBoolean("banned") == true) {
-                    Spacer(Modifier.height(4.dp))
-                    Text("Аккаунт заблокирован", color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AccentButton(
-                    if (username.isBlank()) "Подключить" else "Переподключить",
-                    enabled = !busy && configExists,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    scope.launch {
-                        busy = true
-                        error = null
-                        try {
-                            api.fpConnect()
-                            api.configReload()
-                            refresh()
-                        } catch (e: Exception) {
-                            error = e.message ?: "не удалось подключить"
-                            busy = false
-                        }
-                    }
-                }
-                GhostButton("Обновить", enabled = !busy, modifier = Modifier.weight(1f)) {
-                    scope.launch { refresh() }
-                }
-            }
-        }
-
-        // ---------------------------------------------------------- //
-        //  Система
-        // ---------------------------------------------------------- //
-        val sysInfo = sys
-        if (sysInfo != null && sysInfo.length() > 0) {
-            CardSection(title = "Система") {
-                sysInfo.optString("cpuText").takeIf { it.isNotBlank() }?.let { KeyValue("CPU", it) }
-                sysInfo.optString("memText").takeIf { it.isNotBlank() }?.let { KeyValue("Память", it) }
-                sysInfo.opt("cores")?.takeIf { !it.toString().isNullOrBlank() && it.toString() != "null" }
-                    ?.let { KeyValue("Ядер", it.toString()) }
-                sysInfo.optString("loadText").takeIf { it.isNotBlank() }?.let { KeyValue("Load", it) }
-            }
-        }
-
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Cardinal Mobile · клиент FunPayCardinal",
-            modifier = Modifier.padding(horizontal = 16.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+    Column(Modifier.fillMaxSize()) {
+        AppTopBar(
+            title = "Статус",
+            subtitle = serverUrl,
         )
-        Spacer(Modifier.height(12.dp))
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            // ---------------------------------------------------------- //
+            //  Движок + сервер
+            // ---------------------------------------------------------- //
+            CardSection(
+                title = "Движок",
+                subtitle = if (engineAlive) "Работает в фоне — не закрывается с приложением"
+                else "Не запущен — откройте приложение",
+                trailing = {
+                    when {
+                        engineError != null && !engineAlive -> StatusPill("нет связи", ErrRed)
+                        engineAlive -> StatusPill("живой", OkGreen)
+                        else -> StatusPill("выключен", MaterialTheme.colorScheme.outline)
+                    }
+                },
+            ) {
+                engine.enginePid()?.let { pid -> KeyValue("Процесс", "PID $pid") }
+                if (configExists) KeyValue("Конфиг", "configs/_main.cfg") else {
+                    Text(
+                        "Конфиг не создан — заполните его во вкладке «Настройки»",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                engineError?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccentButton(
+                        if (engineAlive) "Перезапустить движок" else "Запустить движок",
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    ) { act(if (engineAlive) "restart" else "start") { engineError = it } }
+                    GhostButton("Адрес", enabled = !busy) { showUrl = !showUrl }
+                }
+
+                if (showUrl) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = urlField,
+                            onValueChange = { urlField = it },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("URL сервера") },
+                            placeholder = { Text("http://127.0.0.1:8765") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        AccentButton("ОК", enabled = !busy) {
+                            val normalized = urlField.trim().ifBlank { serverUrl }
+                            if (normalized != serverUrl) {
+                                api.setServer(normalized)
+                                onServerUrlChange(normalized)
+                            } else {
+                                scope.launch { refresh() }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------- //
+            //  Бот
+            // ---------------------------------------------------------- //
+            CardSection(
+                title = "Бот",
+                trailing = {
+                    when {
+                        running -> StatusPill("работает", OkGreen)
+                        bot != null && bot.optBoolean("wanted") -> StatusPill("остановлен", ErrRed)
+                        else -> StatusPill("не запущен", MaterialTheme.colorScheme.outline)
+                    }
+                },
+            ) {
+                if (bot != null) {
+                    KeyValue("PID", bot.opt("pid")?.toString() ?: "—")
+                    KeyValue(
+                        "Аптайм",
+                        if (running) uptimeText(bot.optDouble("uptime", 0.0)) else "—",
+                    )
+                }
+                botError?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccentButton("Запустить", enabled = !busy && !running, modifier = Modifier.weight(1f)) {
+                        act("start") { botError = it }
+                    }
+                    GhostButton("Стоп", enabled = !busy && running, modifier = Modifier.weight(1f)) {
+                        act("stop") { botError = it }
+                    }
+                    GhostButton("Рестарт", enabled = !busy && running, modifier = Modifier.weight(1f)) {
+                        act("restart") { botError = it }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------- //
+            //  Аккаунт FunPay
+            // ---------------------------------------------------------- //
+            val username = account?.optString("username").orEmpty()
+            CardSection(
+                title = "Аккаунт FunPay",
+                subtitle = when {
+                    username.isNotBlank() -> null
+                    configExists -> "Нужен для чатов и автовыдачи"
+                    else -> "Сначала сохраните конфиг во вкладке «Настройки»"
+                },
+                trailing = {
+                    when {
+                        connecting -> StatusPill("подключаю…", WarnAmber)
+                        username.isNotBlank() -> StatusPill("подключён", OkGreen)
+                        else -> StatusPill("не подключён", MaterialTheme.colorScheme.outline)
+                    }
+                },
+            ) {
+                if (username.isNotBlank()) {
+                    KeyValue("Имя", username)
+                    account?.optLong("id", 0L)?.takeIf { it > 0 }?.let { KeyValue("ID", it.toString()) }
+                    if (account?.optBoolean("fromBot") == true) KeyValue("Источник", "живой бот")
+                    if (account?.optBoolean("banned") == true) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("Аккаунт заблокирован", color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+
+                fpError?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccentButton(
+                        when {
+                            connecting -> "Подключаю…"
+                            username.isBlank() -> "Подключить"
+                            else -> "Переподключить"
+                        },
+                        enabled = !busy && !connecting && configExists,
+                        modifier = Modifier.weight(1f),
+                    ) { connect() }
+                    GhostButton("Обновить", enabled = !busy, modifier = Modifier.weight(1f)) {
+                        scope.launch { refresh() }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------- //
+            //  Система
+            // ---------------------------------------------------------- //
+            val sysInfo = sys
+            if (sysInfo != null && sysInfo.length() > 0) {
+                CardSection(title = "Система") {
+                    sysInfo.optString("cpuText").takeIf { it.isNotBlank() }?.let { KeyValue("CPU", it) }
+                    sysInfo.optString("memText").takeIf { it.isNotBlank() }?.let { KeyValue("Память", it) }
+                    sysInfo.opt("cores")?.takeIf { !it.toString().isNullOrBlank() && it.toString() != "null" }
+                        ?.let { KeyValue("Ядер", it.toString()) }
+                    sysInfo.optString("loadText").takeIf { it.isNotBlank() }?.let { KeyValue("Load", it) }
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Cardinal Mobile · клиент FunPayCardinal",
+                modifier = Modifier.padding(horizontal = 16.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+        }
     }
 }

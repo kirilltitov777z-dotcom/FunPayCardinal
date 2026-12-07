@@ -17,6 +17,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -88,77 +93,98 @@ fun LogsScreen(api: CardinalApi) {
         if (lines.isNotEmpty()) listState.animateScrollToItem(lines.lastIndex)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-    ) {
-        Row(
+    Column(Modifier.fillMaxSize()) {
+        AppTopBar(
+            title = "Журнал",
+            subtitle = when {
+                connected -> if (botRunning == true) "поток живой, бот работает" else "поток живой"
+                else -> "нет потока — переподключусь сам"
+            },
+            actions = {
+                IconButton(onClick = { lines = emptyList() }) {
+                    Icon(Icons.Filled.Delete, contentDescription = "Очистить")
+                }
+                IconButton(
+                    onClick = {
+                        scope.launch {
+                            try {
+                                val res = api.logs(0)
+                                lines = mergeLogs(emptyList(), res.optJSONArray("items") ?: JSONArray())
+                            } catch (_: Exception) {
+                            }
+                        }
+                    },
+                ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Обновить")
+                }
+            },
+        )
+
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
         ) {
-            StatusPill(
-                text = when {
-                    connected -> if (botRunning == true) "бот работает" else "подключён"
-                    else -> "нет потока"
-                },
-                color = if (connected) OkGreen else ErrRed,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GhostButton("Очистить") { lines = emptyList() }
-                GhostButton("Ещё") {
-                    scope.launch {
-                        try {
-                            val res = api.logs(0)
-                            lines = mergeLogs(emptyList(), res.optJSONArray("items") ?: JSONArray())
-                        } catch (_: Exception) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusPill(
+                    text = when {
+                        connected -> if (botRunning == true) "бот работает" else "подключён"
+                        else -> "нет потока"
+                    },
+                    color = if (connected) OkGreen else ErrRed,
+                )
+                Text(
+                    "последние 500 строк",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (lines.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "Журнал пуст — запустите бота на вкладке «Статус»",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    items(lines, key = { it.ts.toString() + it.hashCode() }) { line ->
+                        val color = levelColor(line.level)
+                        Row {
+                            Text(
+                                timeFormat.format(Date((line.ts * 1000).toLong())),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                line.text,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (color == Color.Unspecified) MaterialTheme.colorScheme.onSurface else color,
+                            )
                         }
                     }
                 }
             }
+            Spacer(Modifier.height(12.dp))
         }
-
-        if (lines.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    "Журнал пуст — запустите бота на вкладке «Статус»",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                items(lines, key = { it.ts.toString() + it.hashCode() }) { line ->
-                    val color = levelColor(line.level)
-                    Row {
-                        Text(
-                            timeFormat.format(Date((line.ts * 1000).toLong())),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            line.text,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = if (color == Color.Unspecified) MaterialTheme.colorScheme.onSurface else color,
-                        )
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(12.dp))
     }
 }
 

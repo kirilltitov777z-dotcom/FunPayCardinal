@@ -19,7 +19,7 @@ from typing import Any
 
 from .config_schema import SCHEMA, REQUIRED, validate, ConfigValueError
 
-__all__ = ["ConfigStore", "ConfigError"]
+__all__ = ["ConfigStore", "ConfigError", "MASK", "mask_secret"]
 
 _DEFAULTS_CACHE: dict | None = None
 
@@ -75,6 +75,19 @@ class ConfigError(ValueError):
         self.errors = errors
 
 
+# Маска секретов в ответе API: хвост виден, тело — нет. Такое значение
+# обратно в файл не пишется (см. ConfigStore.write), иначе «Сохранить»
+# затёр бы настоящий golden_key звёздочками.
+MASK = "••••"
+
+
+def mask_secret(value: str) -> str:
+    """golden_key / токен -> маска для ответа API."""
+    if not value:
+        return value
+    return f"{MASK}{value[-4:]}"
+
+
 class ConfigStore:
     def __init__(self, path: str):
         self.path = path
@@ -114,6 +127,9 @@ class ConfigStore:
                         # Пустое или отсутствующее — показываем то, что бот
                         # подставил бы сам: дефолт, а не пустую строку.
                         value = field_default(section, name)
+                    elif spec["type"] == "secret":
+                        # Секреты отдаём замаскированными — хвост для сверки.
+                        value = mask_secret(value)
                     row[name] = value
                 values[section] = row
 
@@ -183,6 +199,12 @@ class ConfigStore:
                 continue
             clean[section] = {}
             for field, raw in data.items():
+                spec = SCHEMA.get(section, {}).get("fields", {}).get(field)
+                if (spec is not None and spec["type"] == "secret" and isinstance(raw, str)
+                        and raw.startswith(MASK) and raw != ""):
+                    # Секрет пришёл замаскированным — значение не менялось,
+                    # оставляем в файле настоящее, а не звёздочки.
+                    continue
                 try:
                     clean[section][field] = validate(section, field, raw)
                 except ConfigValueError as exc:

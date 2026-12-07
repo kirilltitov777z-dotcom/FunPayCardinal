@@ -19,7 +19,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -130,6 +134,21 @@ fun TgScreen(api: CardinalApi) {
             .fillMaxSize()
             .imePadding(),
     ) {
+        AppTopBar(
+            title = "Telegram",
+            subtitle = when {
+                tg == null -> "движок запускается…"
+                enabled && username.isNotBlank() -> "@$username"
+                enabled -> "бот подключён"
+                else -> "выключен"
+            },
+            actions = {
+                IconButton(onClick = { openTelegram() }) {
+                    Icon(Icons.Filled.OpenInNew, contentDescription = "Открыть Telegram")
+                }
+            },
+        )
+
         CardSection(
             title = "Telegram",
             subtitle = when {
@@ -175,14 +194,7 @@ fun TgScreen(api: CardinalApi) {
             }
         }
 
-        error?.let {
-            Text(
-                it,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
+        error?.let { MessageBar(it, ok = false) }
 
         when {
             tg == null -> Box(

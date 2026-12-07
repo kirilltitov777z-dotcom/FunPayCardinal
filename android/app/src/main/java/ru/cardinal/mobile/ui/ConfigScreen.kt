@@ -75,27 +75,25 @@ fun ConfigScreen(api: CardinalApi) {
 
     Column(Modifier.fillMaxSize()) {
         // ---------------------------------------------------------- //
-        //  Шапка: вкладки-секции + «как есть»
+        //  Шапка: заголовок + переключатель «как есть»
         // ---------------------------------------------------------- //
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                "Настройки",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            RawModeSwitch(
-                checked = rawMode,
-                onChange = {
-                    rawMode = it
-                    if (it) scope.launch { runCatching { rawText = api.configRaw() } }
-                },
-            )
+        AppTopBar(
+            title = "Настройки",
+            subtitle = if (rawMode) "файл _main.cfg целиком" else "секции конфига Кардинала",
+            actions = {
+                RawModeSwitch(
+                    checked = rawMode,
+                    onChange = {
+                        rawMode = it
+                        if (it) scope.launch { runCatching { rawText = api.configRaw() } }
+                    },
+                )
+            },
+        )
+
+        ConfigState.message?.let { msg ->
+            val ok = msg.contains("сохран") || msg.contains("Сохран") || msg.contains("сброшен")
+            MessageBar(msg, ok = ok)
         }
 
         if (!rawMode && sections.isNotEmpty()) {
@@ -213,16 +211,6 @@ fun ConfigScreen(api: CardinalApi) {
                         }
                     }
                 }
-            }
-
-            ConfigState.message?.let { msg ->
-                val ok = msg.contains("сохран") || msg.contains("Сохран") || msg.contains("сброшен")
-                Text(
-                    msg,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (ok) OkGreen else MaterialTheme.colorScheme.error,
-                )
             }
 
             if (!rawMode && ConfigState.loaded) {

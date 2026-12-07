@@ -11,7 +11,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Extension
@@ -35,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import ru.cardinal.mobile.engine.EngineController
 import ru.cardinal.mobile.net.CardinalApi
 import ru.cardinal.mobile.ui.CardinalTheme
-import ru.cardinal.mobile.ui.ChatsScreen
 import ru.cardinal.mobile.ui.ConfigScreen
 import ru.cardinal.mobile.ui.LogsScreen
 import ru.cardinal.mobile.ui.PluginsScreen
@@ -51,7 +49,6 @@ private enum class Tab(val title: String, val icon: ImageVector) {
     CONFIG("Настройки", Icons.Filled.Tune),
     PLUGINS("Плагины", Icons.Filled.Extension),
     LOGS("Журнал", Icons.Filled.Terminal),
-    CHATS("Чаты", Icons.AutoMirrored.Filled.Chat),
     TG("Telegram", Icons.AutoMirrored.Filled.Send),
 }
 
@@ -109,7 +106,7 @@ private fun AppShell(
         bottomBar = {
             NavigationBar(
                 containerColor = MaterialTheme.colorScheme.surface,
-                tonalElevation = 3.dp,
+                tonalElevation = 6.dp,
             ) {
                 Tab.entries.forEach { item ->
                     NavigationBarItem(
@@ -117,8 +114,13 @@ private fun AppShell(
                         onClick = { tab = item },
                         icon = { Icon(item.icon, contentDescription = item.title) },
                         label = { Text(item.title, style = MaterialTheme.typography.labelSmall) },
+                        alwaysShowLabel = true,
                         colors = NavigationBarItemDefaults.colors(
-                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
                     )
                 }
@@ -141,7 +143,6 @@ private fun AppShell(
                 Tab.CONFIG -> ConfigScreen(api)
                 Tab.PLUGINS -> PluginsScreen(api)
                 Tab.LOGS -> LogsScreen(api)
-                Tab.CHATS -> ChatsScreen(api)
                 Tab.TG -> TgScreen(api)
             }
         }

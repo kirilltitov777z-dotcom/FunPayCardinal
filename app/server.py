@@ -38,6 +38,7 @@ logger = logging.getLogger("app")
 
 def _plugin_item(uuid: str, plugin: Any) -> dict:
     """Плагин -> JSON для приложения."""
+    commands = getattr(plugin, "commands", None) or {}
     return {
         "uuid": uuid,
         "name": plugin.name,
@@ -47,6 +48,8 @@ def _plugin_item(uuid: str, plugin: Any) -> dict:
         "enabled": plugin.enabled,
         "pinned": plugin.pinned,
         "path": plugin.path,
+        "settingsPage": bool(getattr(plugin, "settings_page", False)),
+        "commands": [{"command": cmd, "description": desc} for cmd, desc in commands.items()],
     }
 
 
@@ -81,16 +84,53 @@ class AppContext:
         return {
             "bot": self.bot.status(),
             "configExists": self.config.exists,
-            "account": self._safe(lambda: self.fp.profile(), default={}),
+            "account": self.account(),
         }
 
-    def _safe(self, fn, default=None):
+    def account(self) -> dict:
+        """
+        Профиль аккаунта для карточки «Аккаунт FunPay».
+
+        Пока бот работает, аккаунт у него уже авторизован — показываем его,
+        не трогая площадку вторым запросом. Иначе — свой клиент, если вы
+        подключались кнопкой.
+        """
         try:
-            return fn()
-        except Exception as exc:  # noqa: BLE001 - любой сбой не должен ронять сервер
-            if default is not None:
-                return default
-            raise exc
+            profile = self.fp.profile()
+        except Exception:  # noqa: BLE001 - конфига ещё может не быть
+            profile = {}
+        if profile:
+            return profile
+
+        acc = self._bot_account()
+        if acc is not None:
+            return {"id": acc.id, "username": acc.username,
+                    "banned": bool(acc.banned), "fromBot": True}
+        return {}
+
+    def _bot_account(self):
+        """Авторизованный Account живого бота или None."""
+        cardinal = self.bot.cardinal
+        if cardinal is None:
+            return None
+        acc = getattr(cardinal, "account", None)
+        if acc is not None and getattr(acc, "is_initiated", False):
+            return acc
+        return None
+
+    def connect_account(self) -> dict:
+        """
+        Подключает аккаунт FunPay (кнопка «Подключить»).
+
+        Если бот уже запущен и авторизован — берём его аккаунт сразу: это
+        мгновенно и без лишнего запроса. Если бота нет — проверяем ключ
+        лёгким запросом, без каталога (он на телефоне и упирался в таймаут).
+        """
+        acc = self._bot_account()
+        if acc is not None:
+            return {"id": acc.id, "username": acc.username,
+                    "banned": bool(acc.banned), "fromBot": True}
+        return self.fp.connect(load_catalog=False)
 
     # ------------------------------------------------------------------ #
     #  FunPay-клиент: создаётся лениво, пере-создаётся при смене конфига
@@ -406,7 +446,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/bot/restart":
                 return self._send(_json(self.ctx.bot.restart()))
             if path == "/api/fp/connect":
-                return self._send(_json({"account": self.ctx.fp.connect()}))
+                return self._send(_json({"account": self.ctx.connect_account()}))
             if path == "/api/config/reload":
                 self.ctx.reset_fp()
                 return self._send(_json({"ok": True, "reload": self.ctx.reload_bot_config()}))

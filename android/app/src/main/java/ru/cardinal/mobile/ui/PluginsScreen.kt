@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +37,8 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import ru.cardinal.mobile.net.CardinalApi
 
+private data class PluginCommand(val command: String, val description: String)
+
 private data class PluginItem(
     val uuid: String,
     val name: String,
@@ -41,11 +47,20 @@ private data class PluginItem(
     val credits: String,
     val enabled: Boolean,
     val pinned: Boolean,
+    val settingsPage: Boolean,
+    val commands: List<PluginCommand>,
 )
 
 private fun parsePlugins(arr: JSONArray): List<PluginItem> = buildList {
     for (i in 0 until arr.length()) {
         val o = arr.optJSONObject(i) ?: continue
+        val commands = buildList {
+            val raw = o.optJSONArray("commands") ?: JSONArray()
+            for (j in 0 until raw.length()) {
+                val c = raw.optJSONObject(j) ?: continue
+                add(PluginCommand(c.optString("command"), c.optString("description")))
+            }
+        }
         add(
             PluginItem(
                 uuid = o.optString("uuid"),
@@ -55,6 +70,8 @@ private fun parsePlugins(arr: JSONArray): List<PluginItem> = buildList {
                 credits = o.optString("credits"),
                 enabled = o.optBoolean("enabled"),
                 pinned = o.optBoolean("pinned"),
+                settingsPage = o.optBoolean("settingsPage"),
+                commands = commands,
             )
         )
     }
@@ -69,14 +86,16 @@ private fun displayName(context: Context, uri: Uri): String? =
 
 /**
  * Плагины: список, загрузка .py с телефона, включение/выключение,
- * закрепление и удаление. Раньше загрузка была только через Telegram —
- * теперь всё делается здесь, без ПУ.
+ * закрепление и удаление. Тап по плагину открывает его карточку —
+ * описание, автор, команды и настройки. Раньше всё это жило только
+ * в Telegram-ПУ.
  */
 @Composable
 fun PluginsScreen(api: CardinalApi) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var items by remember { mutableStateOf<List<PluginItem>>(emptyList()) }
+    var selected by remember { mutableStateOf<PluginItem?>(null) }
     var running by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -88,6 +107,8 @@ fun PluginsScreen(api: CardinalApi) {
             val json = api.plugins()
             items = parsePlugins(json.optJSONArray("plugins") ?: JSONArray())
             running = json.optBoolean("running", false)
+            // Карточка открытого плагина живёт после обновления списка.
+            selected = selected?.let { cur -> items.firstOrNull { it.uuid == cur.uuid } ?: null }
             error = null
         } catch (e: Exception) {
             error = e.message ?: "сервер не отвечает"
@@ -131,48 +152,28 @@ fun PluginsScreen(api: CardinalApi) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        // Шапка: заголовок + загрузка файла.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                "Плагины",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+        if (selected == null) {
+            AppTopBar(
+                title = "Плагины",
+                subtitle = if (running) "бот запущен — плагин подхватится сразу"
+                else "бот не запущен — плагин стартует вместе с ним",
+                actions = {
+                    IconButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy) {
+                        Icon(Icons.Filled.Upload, contentDescription = "Загрузить плагин")
+                    }
+                },
             )
-            AccentButton(if (busy) "Загружаю…" else "Загрузить .py", enabled = !busy) {
-                picker.launch(arrayOf("*/*"))
-            }
+        } else {
+            val plugin = selected
+            AppTopBar(
+                title = plugin?.name ?: "Плагин",
+                subtitle = plugin?.version?.takeIf { it.isNotBlank() },
+                onBack = { selected = null },
+            )
         }
 
-        Text(
-            if (running) "Бот запущен — плагин заработает сразу после загрузки"
-            else "Бот не запущен — запустите его на вкладке «Статус», плагин подхватится при старте",
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        message?.let {
-            Text(
-                it,
-                modifier = Modifier.padding(horizontal = 14.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (it.startsWith("Плагин")) OkGreen else MaterialTheme.colorScheme.error,
-            )
-        }
-        error?.let {
-            Text(
-                it,
-                modifier = Modifier.padding(horizontal = 14.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
+        message?.let { MessageBar(it, ok = it.startsWith("Плагин")) }
+        error?.let { MessageBar(it, ok = false) }
 
         Column(
             modifier = Modifier
@@ -180,18 +181,39 @@ fun PluginsScreen(api: CardinalApi) {
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
+            val plugin = selected
             when {
+                plugin != null -> PluginDetail(
+                    plugin = plugin,
+                    running = running,
+                    busy = busy,
+                    onAction = { act(it, plugin.uuid) },
+                )
+
                 !loaded && error == null -> EmptyHint("Загружаю плагины…")
 
                 items.isEmpty() && error != null ->
                     EmptyHint("Сервер не отвечает — проверьте вкладку «Статус»")
 
                 items.isEmpty() ->
-                    EmptyHint("Плагинов нет. Нажмите «Загрузить .py» и выберите файл с телефона")
+                    EmptyHint("Плагинов нет. Нажмите «Загрузить» вверху и выберите файл с телефона")
 
-                else -> items.forEach { plugin ->
-                    key(plugin.uuid) {
-                        PluginCard(plugin = plugin, busy = busy, onAction = { act(it, plugin.uuid) })
+                else -> {
+                    Text(
+                        "Нажмите на плагин, чтобы открыть его карточку",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    items.forEach { item ->
+                        key(item.uuid) {
+                            PluginCard(
+                                plugin = item,
+                                busy = busy,
+                                onClick = { selected = item },
+                                onAction = { act(it, item.uuid) },
+                            )
+                        }
                     }
                 }
             }
@@ -201,12 +223,16 @@ fun PluginsScreen(api: CardinalApi) {
 }
 
 @Composable
-private fun PluginCard(plugin: PluginItem, busy: Boolean, onAction: (String) -> Unit) {
-    var confirmDelete by remember(plugin.uuid) { mutableStateOf(false) }
-
+private fun PluginCard(
+    plugin: PluginItem,
+    busy: Boolean,
+    onClick: () -> Unit,
+    onAction: (String) -> Unit,
+) {
     CardSection(
         title = "${plugin.name} ${plugin.version}".trim(),
-        subtitle = if (plugin.description.isBlank()) null else plugin.description,
+        subtitle = if (plugin.description.isBlank()) "Нет описания — тапните, чтобы открыть"
+        else plugin.description,
         trailing = {
             StatusPill(
                 text = if (plugin.enabled) "включён" else "выключен",
@@ -214,10 +240,92 @@ private fun PluginCard(plugin: PluginItem, busy: Boolean, onAction: (String) -> 
             )
         },
     ) {
-        KeyValue("UUID", plugin.uuid)
-        if (plugin.credits.isNotBlank()) KeyValue("Автор", plugin.credits)
         if (plugin.pinned) KeyValue("Порядок", "закреплён сверху")
+        if (plugin.commands.isNotEmpty()) KeyValue("Команд", plugin.commands.size.toString())
 
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AccentButton(
+                if (plugin.enabled) "Выключить" else "Включить",
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+            ) { onAction("toggle") }
+            GhostButton("Открыть", enabled = !busy, modifier = Modifier.weight(1f), onClick = onClick)
+        }
+    }
+}
+
+@Composable
+private fun PluginDetail(
+    plugin: PluginItem,
+    running: Boolean,
+    busy: Boolean,
+    onAction: (String) -> Unit,
+) {
+    var confirmDelete by remember(plugin.uuid) { mutableStateOf(false) }
+
+    CardSection(
+        title = "О плагине",
+        subtitle = if (plugin.description.isBlank()) "Описания нет" else plugin.description,
+    ) {
+        KeyValue("Версия", plugin.version.ifBlank { "—" })
+        if (plugin.credits.isNotBlank()) KeyValue("Автор", plugin.credits)
+        KeyValue("UUID", plugin.uuid)
+        KeyValue(
+            "Состояние",
+            when {
+                plugin.enabled -> "включён"
+                else -> "выключен"
+            },
+        )
+        if (!running) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Бот не запущен — плагин заработает после старта на вкладке «Статус»",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+
+    CardSection(title = "Команды") {
+        if (plugin.commands.isEmpty()) {
+            Text(
+                "Плагин не регистрирует команд",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            plugin.commands.forEach { cmd ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        "/${cmd.command}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        cmd.description.ifBlank { "—" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+
+    if (plugin.settingsPage) {
+        MessageBar(
+            "У плагина есть своя страница настроек — она открывается в Telegram-боте, меню «Плагины» → «Настроить»",
+            ok = true,
+        )
+    }
+
+    CardSection(title = "Управление") {
         SettingRow(
             title = "Включён",
             hint = if (plugin.enabled) "Хендлеры плагина выполняются"
@@ -235,7 +343,7 @@ private fun PluginCard(plugin: PluginItem, busy: Boolean, onAction: (String) -> 
 
         Spacer(Modifier.height(6.dp))
         GhostButton(
-            if (confirmDelete) "Точно удалить?" else "Удалить",
+            if (confirmDelete) "Точно удалить?" else "Удалить плагин",
             enabled = !busy,
             modifier = Modifier.fillMaxWidth(),
         ) {

@@ -166,6 +166,32 @@ def test_read_shows_defaults_when_no_file(tmp_path=None):
         assert data["values"]["FunPay"]["autoRaise"] in ("0", "1")
 
 
+def test_secret_masking_roundtrip(tmp_path=None):
+    """Секрет в API маскируется, а маска обратно не затирает файл."""
+    import tempfile
+    from app.config_io import mask_secret
+
+    with tempfile.TemporaryDirectory() as td:
+        store = _tmp_store(td)
+        store.write({"FunPay": {"golden_key": "SUPERSECRETKEY1234"}})
+
+        masked = store.read()["values"]["FunPay"]["golden_key"]
+        assert masked == mask_secret("SUPERSECRETKEY1234") == "••••1234", masked
+
+        # Форма «Сохранить всё» присылает маску — файл обязан хранить настоящее.
+        store.write({"FunPay": {"golden_key": masked}})
+        assert "SUPERSECRETKEY1234" in store.read_raw()
+
+        # Вставка нового ключа работает как раньше.
+        store.write({"FunPay": {"golden_key": "NEWKEY9876543210"}})
+        raw = store.read_raw()
+        assert "NEWKEY9876543210" in raw and "SUPERSECRETKEY1234" not in raw
+
+        # Пустое значение — честная очистка, а не маска.
+        store.write({"FunPay": {"golden_key": ""}})
+        assert store.read()["values"]["FunPay"]["golden_key"] in ("", "abc")
+
+
 # ─────────────────────────── Бот-подпроцесс ───────────────────────────
 
 def test_bot_start_and_stop():
@@ -273,7 +299,20 @@ def test_http_endpoints():
             assert status == 200 and body.get("ok")
 
             status, body = _request(f"{base}/api/config")
-            assert body["exists"] is True and body["values"]["FunPay"]["golden_key"] == "k"
+            assert body["exists"] is True
+            # Секрет отдаётся замаскированным, а не текстом.
+            masked = body["values"]["FunPay"]["golden_key"]
+            assert masked.startswith("••••"), masked
+
+            # Сохранение с маской не затирает настоящее значение в файле.
+            status, _ = _request(f"{base}/api/config", "PUT",
+                                 {"values": {"FunPay": {"golden_key": masked}}})
+            assert status == 200
+            import configparser
+            parser = configparser.ConfigParser(delimiters=(":",), interpolation=None)
+            parser.optionxform = str
+            parser.read(os.path.join(td, "_main.cfg"), encoding="utf-8")
+            assert parser["FunPay"]["golden_key"] == "k", "маска затёрла настоящий ключ"
 
             status, body = _request(f"{base}/api/nope")
             assert status == 404
