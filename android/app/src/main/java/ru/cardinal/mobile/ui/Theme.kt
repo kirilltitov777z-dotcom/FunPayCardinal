@@ -12,6 +12,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -19,68 +20,76 @@ import androidx.compose.ui.unit.sp
 
 /*
  * Полная палитра Material 3: все роли (primary/secondary/tertiary, контейнеры,
- * outline, ошибка) в светлой и тёмной теме. На Android 12+ сверху — Material You
- * (динамические цвета из обоев), ниже — эта палитра. Формы — стандартные
- * M3-скругления, шрифты — M3-типографика с уплотнёнными заголовками.
+ * outline, ошибка) в светлой и тёмной теме. Идентичность приложения — синяя:
+ * светлая тема живёт на голубом фоне, тёмная — на глубоком тёмно-синем (нэйви),
+ * акцент тот же, что у иконки (#0067C0). На Android 12+ по желанию сверху —
+ * Material You. Формы — стандартные M3-скругления, шрифты — M3-типографика
+ * с уплотнёнными заголовками.
  */
 
 /** Семантические цвета приложения: их читают карточки, чипы и журнал. */
-val OkGreen = Color(0xFF2E9E4F)
-val ErrRed = Color(0xFFE5484D)
-val WarnAmber = Color(0xFFB26A00)
+val OkGreen = Color(0xFF1E7A3C)
+val ErrRed = Color(0xFFB3261E)
+val WarnAmber = Color(0xFF8A5100)
+
+/** Те же роли, но читаемые на тёмно-синем фоне. */
+val OkGreenDark = Color(0xFF4ADE80)
+val ErrRedDark = Color(0xFFFF8A85)
+val WarnAmberDark = Color(0xFFFFC24D)
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF0061A4),
+    primary = Color(0xFF0067C0),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFD1E4FF),
-    onPrimaryContainer = Color(0xFF001D36),
-    secondary = Color(0xFF545F71),
+    primaryContainer = Color(0xFFD6E7FF),
+    onPrimaryContainer = Color(0xFF001E36),
+    secondary = Color(0xFF4A6079),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFD8E3F8),
-    onSecondaryContainer = Color(0xFF111C2B),
-    tertiary = Color(0xFF6D5774),
+    secondaryContainer = Color(0xFFD7E3FF),
+    onSecondaryContainer = Color(0xFF0D1C34),
+    tertiary = Color(0xFF2E6370),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFF4D9FF),
-    onTertiaryContainer = Color(0xFF261430),
-    error = Color(0xFFBA1A1A),
+    tertiaryContainer = Color(0xFFC0E8FF),
+    onTertiaryContainer = Color(0xFF001F2A),
+    error = Color(0xFFB3261E),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFFDAD6),
     onErrorContainer = Color(0xFF410002),
-    background = Color(0xFFFDFCFF),
-    onBackground = Color(0xFF1A1C1E),
-    surface = Color(0xFFFDFCFF),
-    onSurface = Color(0xFF1A1C1E),
-    surfaceVariant = Color(0xFFDFE2EB),
-    onSurfaceVariant = Color(0xFF43474E),
-    outline = Color(0xFF73777F),
-    outlineVariant = Color(0xFFC3C7CF),
+    background = Color(0xFFEFF5FF),
+    onBackground = Color(0xFF191C20),
+    surface = Color(0xFFF8FAFF),
+    onSurface = Color(0xFF191C20),
+    surfaceVariant = Color(0xFFDFE4F0),
+    onSurfaceVariant = Color(0xFF414754),
+    outline = Color(0xFF717789),
+    outlineVariant = Color(0xFFC1C7D8),
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFFA0CBFF),
-    onPrimary = Color(0xFF003355),
-    primaryContainer = Color(0xFF004A7C),
-    onPrimaryContainer = Color(0xFFD1E4FF),
-    secondary = Color(0xFFBCC7DB),
-    onSecondary = Color(0xFF263141),
-    secondaryContainer = Color(0xFF3D4858),
-    onSecondaryContainer = Color(0xFFD8E3F8),
-    tertiary = Color(0xFFD8BDE3),
-    onTertiary = Color(0xFF3B2944),
-    tertiaryContainer = Color(0xFF533F5B),
-    onTertiaryContainer = Color(0xFFF4D9FF),
+    primary = Color(0xFF8FC2FF),
+    onPrimary = Color(0xFF00315C),
+    primaryContainer = Color(0xFF00497E),
+    onPrimaryContainer = Color(0xFFD6E7FF),
+    secondary = Color(0xFFBBC7E0),
+    onSecondary = Color(0xFF22314C),
+    secondaryContainer = Color(0xFF2A3C5C),
+    onSecondaryContainer = Color(0xFFD7E3FF),
+    tertiary = Color(0xFF9FD1E8),
+    onTertiary = Color(0xFF003548),
+    tertiaryContainer = Color(0xFF204B5E),
+    onTertiaryContainer = Color(0xFFC6E9FF),
     error = Color(0xFFFFB4AB),
     onError = Color(0xFF690005),
     errorContainer = Color(0xFF93000A),
     onErrorContainer = Color(0xFFFFDAD6),
-    background = Color(0xFF1A1C1E),
-    onBackground = Color(0xFFE2E1E6),
-    surface = Color(0xFF121418),
-    onSurface = Color(0xFFE2E1E6),
-    surfaceVariant = Color(0xFF43474E),
-    onSurfaceVariant = Color(0xFFC3C7CF),
-    outline = Color(0xFF8D9199),
-    outlineVariant = Color(0xFF43474E),
+    // Глубокий тёмно-синий: фон — самый низкий слой, поверхность чуть светлее.
+    background = Color(0xFF0A1526),
+    onBackground = Color(0xFFDEE3EC),
+    surface = Color(0xFF101F36),
+    onSurface = Color(0xFFDEE3EC),
+    surfaceVariant = Color(0xFF1B2E4A),
+    onSurfaceVariant = Color(0xFFB4BDCE),
+    outline = Color(0xFF7D8798),
+    outlineVariant = Color(0xFF3A4A66),
 )
 
 // Формы Material 3: от мелких чипов до больших карточек-секций.
@@ -108,14 +117,26 @@ private val AppTypography = Typography(
     labelSmall = baseTypography.labelSmall.copy(fontWeight = FontWeight.Medium, fontSize = 11.sp),
 )
 
+/**
+ * Тема приложения.
+ *
+ * @param darkTheme `null` — следуем за системой, `true`/`false` — принудительная
+ *                  тема, выбранная во вкладке «Настройки приложения».
+ * @param dynamicColor Material You (палитра из обоев) — только Android 12+.
+ */
 @Composable
-fun CardinalTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+fun CardinalTheme(
+    darkTheme: Boolean? = null,
+    dynamicColor: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val systemDark = isSystemInDarkTheme()
+    val dark = darkTheme ?: systemDark
     val context = LocalContext.current
-    // Material You: на Android 12+ палитра берётся из обоев пользователя,
-    // ниже — палитра приложения выше.
+    // Material You — по желанию: на Android 12+ палитра берётся из обоев,
+    // иначе (и ниже 12) работает синяя палитра приложения выше.
     val colors = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
 
         dark -> DarkColors
@@ -128,3 +149,23 @@ fun CardinalTheme(content: @Composable () -> Unit) {
         content = content,
     )
 }
+
+/**
+ * Насколько тёмный активный фон. Считаем по самой палитре, а не по
+ * `isSystemInDarkTheme()`: тему можно принудительно переключить в настройках,
+ * и тогда системный признак врёт.
+ */
+@Composable
+fun isDarkBackground(): Boolean = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+// Смысловые цвета статусов, контрастные для активной темы: те жёлтые/зелёные
+// значения на светлом фоне не дотягивают до 4.5:1, а на тёмно-синем — наоборот
+// слишком тёмные. Вызывающие стороны берут их отсюда, а не хардкодят.
+@Composable
+fun statusOk(): Color = if (isDarkBackground()) OkGreenDark else OkGreen
+
+@Composable
+fun statusErr(): Color = if (isDarkBackground()) ErrRedDark else ErrRed
+
+@Composable
+fun statusWarn(): Color = if (isDarkBackground()) WarnAmberDark else WarnAmber

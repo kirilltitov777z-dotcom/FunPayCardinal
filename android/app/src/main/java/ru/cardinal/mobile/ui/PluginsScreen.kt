@@ -230,7 +230,7 @@ private fun PluginCard(
         trailing = {
             StatusPill(
                 text = if (plugin.enabled) "включён" else "выключен",
-                color = if (plugin.enabled) OkGreen else MaterialTheme.colorScheme.outline,
+                color = if (plugin.enabled) statusOk() else MaterialTheme.colorScheme.outline,
             )
         },
     ) {

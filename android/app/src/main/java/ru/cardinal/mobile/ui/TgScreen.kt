@@ -160,8 +160,8 @@ fun TgScreen(api: CardinalApi) {
             trailing = {
                 when {
                     tg == null -> StatusPill("…", MaterialTheme.colorScheme.outline)
-                    enabled -> StatusPill("на связи", OkGreen)
-                    else -> StatusPill("выключен", ErrRed)
+                    enabled -> StatusPill("на связи", statusOk())
+                    else -> StatusPill("выключен", statusErr())
                 }
             },
         ) {

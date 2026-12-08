@@ -41,8 +41,6 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.cardinal.mobile.net.CardinalApi
-import ru.cardinal.mobile.ui.ErrRed
-import ru.cardinal.mobile.ui.OkGreen
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -51,9 +49,10 @@ private data class LogLine(val level: String, val text: String, val ts: Double)
 
 private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
+@Composable
 private fun levelColor(level: String): Color = when (level) {
-    "err" -> ErrRed
-    "bot" -> OkGreen
+    "err" -> statusErr()
+    "bot" -> statusOk()
     else -> Color.Unspecified
 }
 
@@ -137,7 +136,7 @@ fun LogsScreen(api: CardinalApi) {
                         connected -> if (botRunning == true) "бот работает" else "подключён"
                         else -> "нет потока"
                     },
-                    color = if (connected) OkGreen else ErrRed,
+                    color = if (connected) statusOk() else statusErr(),
                 )
                 Text(
                     "последние 500 строк",

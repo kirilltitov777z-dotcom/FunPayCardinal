@@ -8,12 +8,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,9 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -51,7 +50,7 @@ private fun uptimeText(seconds: Double): String {
 fun StatusScreen(
     api: CardinalApi,
     serverUrl: String,
-    onServerUrlChange: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     engine: EngineController,
 ) {
     val scope = rememberCoroutineScope()
@@ -62,8 +61,6 @@ fun StatusScreen(
     var fpError by remember { mutableStateOf<String?>(null) }
     var connecting by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var urlField by remember { mutableStateOf(serverUrl) }
-    var showUrl by remember { mutableStateOf(false) }
 
     suspend fun refresh(silent: Boolean = false) {
         if (!silent) busy = true
@@ -78,7 +75,6 @@ fun StatusScreen(
     }
 
     LaunchedEffect(serverUrl) {
-        urlField = serverUrl
         refresh()
     }
 
@@ -149,6 +145,11 @@ fun StatusScreen(
         AppTopBar(
             title = "Статус",
             subtitle = serverUrl,
+            actions = {
+                IconButton(onClick = onOpenSettings) {
+                    Icon(Icons.Filled.Settings, contentDescription = "Настройки приложения")
+                }
+            },
         )
 
         Column(
@@ -166,8 +167,8 @@ fun StatusScreen(
                 else "не запущен — откройте приложение",
                 trailing = {
                     when {
-                        engineError != null && !engineAlive -> StatusPill("нет связи", ErrRed)
-                        engineAlive -> StatusPill("живой", OkGreen)
+                        engineError != null && !engineAlive -> StatusPill("нет связи", statusErr())
+                        engineAlive -> StatusPill("живой", statusOk())
                         else -> StatusPill("выключен", MaterialTheme.colorScheme.outline)
                     }
                 },
@@ -187,39 +188,11 @@ fun StatusScreen(
                 }
 
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AccentButton(
-                        if (engineAlive) "Перезапустить движок" else "Запустить движок",
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f),
-                    ) { act(if (engineAlive) "restart" else "start") { engineError = it } }
-                    GhostButton("Адрес", enabled = !busy) { showUrl = !showUrl }
-                }
-
-                if (showUrl) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = urlField,
-                            onValueChange = { urlField = it },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            label = { Text("URL сервера") },
-                            placeholder = { Text("http://127.0.0.1:8765") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        AccentButton("ОК", enabled = !busy) {
-                            val normalized = urlField.trim().ifBlank { serverUrl }
-                            if (normalized != serverUrl) {
-                                api.setServer(normalized)
-                                onServerUrlChange(normalized)
-                            } else {
-                                scope.launch { refresh() }
-                            }
-                        }
-                    }
-                }
+                AccentButton(
+                    if (engineAlive) "Перезапустить движок" else "Запустить движок",
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { act(if (engineAlive) "restart" else "start") { engineError = it } }
             }
 
             // ---------------------------------------------------------- //
@@ -229,8 +202,8 @@ fun StatusScreen(
                 title = "Бот",
                 trailing = {
                     when {
-                        running -> StatusPill("работает", OkGreen)
-                        bot != null && bot.optBoolean("wanted") -> StatusPill("остановлен", ErrRed)
+                        running -> StatusPill("работает", statusOk())
+                        bot != null && bot.optBoolean("wanted") -> StatusPill("остановлен", statusErr())
                         else -> StatusPill("не запущен", MaterialTheme.colorScheme.outline)
                     }
                 },
@@ -274,8 +247,8 @@ fun StatusScreen(
                 },
                 trailing = {
                     when {
-                        connecting -> StatusPill("подключаю…", WarnAmber)
-                        username.isNotBlank() -> StatusPill("подключён", OkGreen)
+                        connecting -> StatusPill("подключаю…", statusWarn())
+                        username.isNotBlank() -> StatusPill("подключён", statusOk())
                         else -> StatusPill("не подключён", MaterialTheme.colorScheme.outline)
                     }
                 },

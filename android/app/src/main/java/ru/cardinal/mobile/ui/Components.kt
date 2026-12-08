@@ -93,9 +93,10 @@ fun CardSection(
     trailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    // В светлой теме карточка белая поверх фона, в тёмной — светлее фона:
-    // так M3 и задумано, плюс тонкая рамка держит край.
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    // В светлой теме карточка белая поверх голубого фона, в тёмной — светлее
+    // тёмно-синего фона: так M3 и задумано, плюс тонкая рамка держит край.
+    // Берём признак из активной палитры — тема может быть переключена вручную.
+    val dark = isDarkBackground()
     Card(
         modifier = Modifier
             .fillMaxWidth()

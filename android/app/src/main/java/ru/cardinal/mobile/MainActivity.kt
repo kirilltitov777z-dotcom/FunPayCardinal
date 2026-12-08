@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import ru.cardinal.mobile.engine.EngineController
 import ru.cardinal.mobile.net.CardinalApi
+import ru.cardinal.mobile.ui.AppSettingsScreen
 import ru.cardinal.mobile.ui.CardinalTheme
 import ru.cardinal.mobile.ui.ConfigScreen
 import ru.cardinal.mobile.ui.LogsScreen
@@ -52,6 +53,13 @@ import ru.cardinal.mobile.ui.TgScreen
 private const val PREFS = "cardinal"
 private const val KEY_SERVER = "server_url"
 private const val DEFAULT_SERVER = "http://127.0.0.1:8765"
+
+// Настройки самого приложения (живут в SharedPreferences, не в конфиге бота).
+private const val KEY_THEME = "theme_mode"        // system | light | dark
+private const val KEY_DYNAMIC = "dynamic_color"   // Material You
+private const val KEY_AUTO_START = "auto_start_engine"
+
+private const val THEME_SYSTEM = "system"
 
 private enum class Tab(val title: String, val icon: ImageVector) {
     STATUS("Статус", Icons.Filled.Dashboard),
@@ -64,7 +72,16 @@ private enum class Tab(val title: String, val icon: ImageVector) {
 class MainActivity : ComponentActivity() {
 
     private val notifPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* без уведомлений тоже работаем */ }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            notifGranted = granted
+        }
+
+    // Тема и поведение приложения: меняются в «Настройки приложения»
+    // и применяются сразу, без перезапуска.
+    private var themeMode by mutableStateOf(THEME_SYSTEM)
+    private var dynamicColor by mutableStateOf(false)
+    private var autoStartEngine by mutableStateOf(true)
+    private var notifGranted by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -72,29 +89,67 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val savedUrl = prefs.getString(KEY_SERVER, DEFAULT_SERVER) ?: DEFAULT_SERVER
         val api = CardinalApi(savedUrl)
+
+        themeMode = prefs.getString(KEY_THEME, THEME_SYSTEM) ?: THEME_SYSTEM
+        dynamicColor = prefs.getBoolean(KEY_DYNAMIC, false)
+        autoStartEngine = prefs.getBoolean(KEY_AUTO_START, true)
+        notifGranted = hasNotificationPermission()
+
         // Движок (Python-сервер + бот) поднимаем сразу: foreground-сервис
         // переживает закрытие приложения, пока вы сами его не остановите.
-        EngineController(this).ensureStarted()
+        // Отключается в настройках приложения.
+        if (autoStartEngine) EngineController(this).ensureStarted()
         askNotificationPermission()
 
         setContent {
-            CardinalTheme {
+            CardinalTheme(
+                darkTheme = when (themeMode) {
+                    "light" -> false
+                    "dark" -> true
+                    else -> null
+                },
+                dynamicColor = dynamicColor,
+            ) {
                 AppShell(
                     api = api,
                     initialUrl = savedUrl,
                     onUrlChange = { url ->
                         prefs.edit().putString(KEY_SERVER, url).apply()
                     },
+                    themeMode = themeMode,
+                    onThemeModeChange = { mode ->
+                        themeMode = mode
+                        prefs.edit().putString(KEY_THEME, mode).apply()
+                    },
+                    dynamicColor = dynamicColor,
+                    onDynamicColorChange = { on ->
+                        dynamicColor = on
+                        prefs.edit().putBoolean(KEY_DYNAMIC, on).apply()
+                    },
+                    autoStart = autoStartEngine,
+                    onAutoStartChange = { on ->
+                        autoStartEngine = on
+                        prefs.edit().putBoolean(KEY_AUTO_START, on).apply()
+                    },
+                    notifGranted = notifGranted,
+                    onRequestNotif = { askNotificationPermission() },
                 )
             }
         }
     }
+
+    private fun hasNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
 
     private fun askNotificationPermission() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            notifGranted = hasNotificationPermission()
         }
     }
 }
@@ -104,9 +159,20 @@ private fun AppShell(
     api: CardinalApi,
     initialUrl: String,
     onUrlChange: (String) -> Unit,
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
+    dynamicColor: Boolean,
+    onDynamicColorChange: (Boolean) -> Unit,
+    autoStart: Boolean,
+    onAutoStartChange: (Boolean) -> Unit,
+    notifGranted: Boolean,
+    onRequestNotif: () -> Unit,
 ) {
     var tab by remember { mutableStateOf(Tab.STATUS) }
     var serverUrl by remember { mutableStateOf(initialUrl) }
+    // Настройки приложения — подшапочный экран над «Статусом», а не пункт
+    // нижней навигации: это действие контекста, а не самостоятельный раздел.
+    var showAppSettings by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val engine = remember { EngineController(context.applicationContext) }
 
@@ -135,8 +201,11 @@ private fun AppShell(
                 ) {
                     Tab.entries.forEach { item ->
                         NavigationBarItem(
-                            selected = tab == item,
-                            onClick = { tab = item },
+                            selected = tab == item && !showAppSettings,
+                            onClick = {
+                                tab = item
+                                showAppSettings = false
+                            },
                             icon = { Icon(item.icon, contentDescription = item.title) },
                             label = { Text(item.title, style = MaterialTheme.typography.labelSmall) },
                             alwaysShowLabel = true,
@@ -153,23 +222,40 @@ private fun AppShell(
             }
         },
     ) { padding ->
-        Crossfade(targetState = tab, modifier = Modifier.padding(padding)) { current ->
-            when (current) {
-                Tab.STATUS -> StatusScreen(
-                    api = api,
-                    serverUrl = serverUrl,
-                    onServerUrlChange = { url ->
-                        api.setServer(url)
-                        serverUrl = url
-                        onUrlChange(url)
-                    },
-                    engine = engine,
-                )
+        if (showAppSettings) {
+            AppSettingsScreen(
+                onBack = { showAppSettings = false },
+                themeMode = themeMode,
+                onThemeModeChange = onThemeModeChange,
+                dynamicColor = dynamicColor,
+                onDynamicColorChange = onDynamicColorChange,
+                autoStart = autoStart,
+                onAutoStartChange = onAutoStartChange,
+                notifGranted = notifGranted,
+                onRequestNotif = onRequestNotif,
+                serverUrl = serverUrl,
+                onServerUrlChange = { url ->
+                    api.setServer(url)
+                    serverUrl = url
+                    onUrlChange(url)
+                },
+                modifier = Modifier.padding(padding),
+            )
+        } else {
+            Crossfade(targetState = tab, modifier = Modifier.padding(padding)) { current ->
+                when (current) {
+                    Tab.STATUS -> StatusScreen(
+                        api = api,
+                        serverUrl = serverUrl,
+                        onOpenSettings = { showAppSettings = true },
+                        engine = engine,
+                    )
 
-                Tab.CONFIG -> ConfigScreen(api)
-                Tab.PLUGINS -> PluginsScreen(api)
-                Tab.LOGS -> LogsScreen(api)
-                Tab.TG -> TgScreen(api)
+                    Tab.CONFIG -> ConfigScreen(api)
+                    Tab.PLUGINS -> PluginsScreen(api)
+                    Tab.LOGS -> LogsScreen(api)
+                    Tab.TG -> TgScreen(api)
+                }
             }
         }
     }
