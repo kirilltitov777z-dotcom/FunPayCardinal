@@ -167,7 +167,9 @@ class Cardinal(object):
         self.start_time = int(time.time())
 
         self.balance: FunPayAPI.types.Balance | None = None
-        self.raise_time = {}  # Временные метки поднятия категорий {id игры: след. время поднятия}
+        # Таймеры поднятия живут на диске: иначе после рестарта бота словарь
+        # пустел и первый проход снова шёл по всем категориям (см. raise_lots).
+        self.raise_time = cardinal_tools.load_raise_time()  # Временные метки поднятия категорий {id игры: след. время поднятия}
         self.raised_time = {}  # Время последнего поднятия категории {id игры: время последнего поднятия}
         self.__exchange_rates = {}  # Курс валют {(валюта1, валюта2): (курс, время обновления)}
         self.profile: FunPayAPI.types.UserProfile | None = None  # FunPay профиль для всего кардинала (+ хэндлеров)
@@ -531,6 +533,9 @@ class Cardinal(object):
             next_time = time.time() + wait_time + 1
             time.sleep(5)
             self.raise_time[subcat.category.id] = next_time
+            # Пишем сразу: рестарт посреди прохода не должен снова сбрасывать
+            # все категории и долбить FunPay по кругу.
+            cardinal_tools.save_raise_time(self.raise_time)
             next_call = next_time if next_time < next_call else next_call
             if raise_ok:
                 self.run_handlers(self.post_lots_raise_handlers, (self, subcat.category, error_text + time_delta))

@@ -565,6 +565,7 @@ exc_plugin_field_not_found = "Не вдалося завантажити пла�
 log_tg_initialized = "$MAGENTATelegram бот ініціалізовано."
 log_tg_started = "$CYANTelegram бот $YELLOW@{}$CYAN запущено."
 log_tg_handler_error = "Сталася помилка під час виконання обробника Telegram бота."
+log_secret_key_not_set = "Секретний пароль ПУ Telegram не вдається перевірити (не задано або записано bcrypt-хешем, якого немає в Android-збірці) — впиши звичайний пароль у конфіг: Telegram.secretKeyHash."
 log_tg_update_error = "Сталася помилка ({}) під час отримання оновлень Telegram (введено некоректний токен?)."
 log_tg_notification_error = "Сталася помилка під час відправлення сповіщення в чат $YELLOW{}$RESET."
 log_access_attempt = "$MAGENTA@{} (ID: {})$RESET спробував отримати доступ до ПУ. Тримаю його як можу!"

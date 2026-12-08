@@ -47,6 +47,7 @@ class TGBot:
 
         self.file_handlers = {}  # хэндлеры, привязанные к получению файла.
         self.attempts = {}  # {user_id: attempts} - попытки авторизации в Telegram ПУ.
+        self._secret_key_warned = False  # предупреждение «пароль не задан» уже показано
         self.init_messages = []  # [(chat_id, message_id)] - список сообщений о запуске TG бота.
 
         # {
@@ -293,8 +294,14 @@ class TGBot:
         lang = m.from_user.language_code
         if m.chat.type != "private" or (self.attempts.get(m.from_user.id, 0) >= 5) or m.text is None:
             return
+        secret_key_hash = self.cardinal.MAIN_CFG["Telegram"].get("secretKeyHash", "")
+        if cardinal_tools.secret_key_unusable(secret_key_hash) and not self._secret_key_warned:
+            # Без рабочего секретного пароля авторизоваться не сможет никто —
+            # проговариваем это один раз, а не на каждое входящее сообщение.
+            self._secret_key_warned = True
+            logger.warning(_("log_secret_key_not_set"))
         if not self.cardinal.block_tg_login and \
-                cardinal_tools.check_password(m.text, self.cardinal.MAIN_CFG["Telegram"]["secretKeyHash"]):
+                cardinal_tools.check_password(m.text, secret_key_hash):
             self.send_notification(text=_("access_granted_notification", m.from_user.username, m.from_user.id),
                                    notification_type=NotificationTypes.critical, pin=True)
             self.authorized_users[m.from_user.id] = {}

@@ -18,6 +18,8 @@ import zlib
 import threading
 import signal
 import json
+import hashlib
+import hmac
 import sys
 import os
 import re
@@ -173,6 +175,48 @@ def load_blacklist() -> list[str]:
         except json.decoder.JSONDecodeError:
             return []
         return blacklist
+
+
+RAISE_TIME_FILE = "storage/cache/raise_time.json"
+
+
+def save_raise_time(raise_time: dict) -> None:
+    """
+    Сохраняет таймеры поднятия категорий.
+
+    Без этого после каждого рестарта бота словарь ``raise_time`` пустел и
+    первый же проход шёл по всем категориям подряд: FunPay отвечал
+    «Подождите 4 часа» по каждой (она поднималась минуты назад), а в
+    журнал падала стена одинаковых предупреждений и ~30 лишних запросов.
+
+    :param raise_time: {id категории: время следующего поднятия}.
+    """
+    try:
+        if not os.path.exists("storage/cache"):
+            os.makedirs("storage/cache")
+        with open(RAISE_TIME_FILE, "w", encoding="utf-8") as f:
+            f.write(json.dumps({str(k): int(v) for k, v in raise_time.items()}))
+    except Exception:
+        logger.debug("TRACEBACK", exc_info=True)
+
+
+def load_raise_time() -> dict:
+    """
+    Загружает сохранённые таймеры поднятия категорий.
+
+    :return: {id категории: время следующего поднятия}; просроченные записи
+             отбрасываются, при любой ошибке — пустой словарь.
+    """
+    try:
+        if not os.path.exists(RAISE_TIME_FILE):
+            return {}
+        with open(RAISE_TIME_FILE, "r", encoding="utf-8") as f:
+            data = json.loads(f.read())
+        now = int(time.time())
+        return {int(k): float(v) for k, v in data.items() if float(v) > now}
+    except Exception:
+        logger.debug("TRACEBACK", exc_info=True)
+        return {}
 
 
 def check_proxy(proxy: dict) -> bool:
@@ -655,20 +699,79 @@ def set_console_title(title: str) -> None:
         logger.debug("TRACEBACK", exc_info=True)
 
 
+# Секретный пароль ПУ Telegram.
+# bcrypt стоит в десктопной requirements.txt, но в Android-сборке (Chaquopy)
+# нативного модуля нет. Раньше ленивый import bcrypt рвал хэндлер reg_admin:
+# каждое сообщение от незнакомца давало в журнал
+# «Произошла ошибка при выполнении хэндлера Telegram бота» и ModuleNotFoundError.
+# Теперь bcrypt идёт через _bcrypt(), а без него работает чистый Python-хеш.
+SECRET_KEY_PLACEHOLDER = "ХешСекретногоПароля"
+PURE_HASH_PREFIX = "fpc$1$"
+
+
+def _bcrypt():
+    """Модуль bcrypt или None, если в этой сборке его нет."""
+    try:
+        import bcrypt
+    except Exception:
+        return None
+    return bcrypt
+
+
+def _pure_hash(password: str, salt: str) -> str:
+    return hashlib.sha256(f"{salt}{password}".encode("utf-8")).hexdigest()
+
+
 # Хеширование пароля
 def hash_password(password: str) -> str:
-    # bcrypt нужен только веб-серверу (хэш пароля к панели); на Android его
-    # нет в сборке, поэтому импорт ленивый — кардинал без него работает.
-    import bcrypt
+    bcrypt = _bcrypt()
+    if bcrypt is not None:
+        # Генерация соли и хеширование пароля
+        return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
 
-    # Генерация соли и хеширование пароля
-    salt = bcrypt.gensalt()
-    hashed_password = bcrypt.hashpw(password.encode(), salt)
-    return hashed_password.decode()  # Возвращаем хеш как строку
+    # bcrypt нет (Android / Termux) — соль + sha256, формат читает check_password.
+    salt = os.urandom(16).hex()
+    return f"{PURE_HASH_PREFIX}{salt}${_pure_hash(password, salt)}"
 
 
 # Проверка пароля
-def check_password(password: str, hashed_password: str) -> bool:
-    import bcrypt
+def secret_key_unset(hashed_password) -> bool:
+    """True, если секретный пароль ПУ ещё не задан (пусто или дефолт-заглушка)."""
+    stored = (hashed_password or "").strip()
+    return not stored or stored == SECRET_KEY_PLACEHOLDER
 
-    return bcrypt.checkpw(password.encode(), hashed_password.encode())  # Кодируем для проверки
+
+def secret_key_unusable(hashed_password) -> bool:
+    """
+    True, если проверить пароль в этой сборке не выйдет: он не задан либо
+    записан bcrypt-хешем, а нативного bcrypt здесь нет (Android).
+    """
+    if secret_key_unset(hashed_password):
+        return True
+    return (hashed_password or "").strip().startswith("$2") and _bcrypt() is None
+
+
+def check_password(password: str, hashed_password: str) -> bool:
+    stored = (hashed_password or "").strip()
+    # Пароль не задан (дефолт из first_setup) — вход закрыт, а не ошибка.
+    if secret_key_unset(stored):
+        return False
+
+    if stored.startswith(PURE_HASH_PREFIX):
+        try:
+            _, _, salt, digest = stored.split("$", 3)
+            return hmac.compare_digest(digest, _pure_hash(password, salt))
+        except Exception:
+            return False
+
+    if stored.startswith("$2"):  # bcrypt-хеш, записанный на десктопе
+        bcrypt = _bcrypt()
+        if bcrypt is None:
+            return False  # проверить нечем, но хэндлер не роняем
+        try:
+            return bool(bcrypt.checkpw(password.encode(), stored.encode()))
+        except Exception:
+            return False
+
+    # Это не хеш: пароль, вписанный в конфиг руками.
+    return hmac.compare_digest(password.encode("utf-8"), stored.encode("utf-8"))

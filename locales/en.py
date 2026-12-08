@@ -562,6 +562,7 @@ exc_plugin_field_not_found = "Failed to load the plugin \"{}\": required field \
 log_tg_initialized = "$MAGENTATelegram bot initialized."
 log_tg_started = "$CYANTelegram bot $YELLOW@{}$CYAN started."
 log_tg_handler_error = "An error occurred while executing the Telegram bot handler."
+log_secret_key_not_set = "The Telegram control panel secret password cannot be verified (not set, or stored as a bcrypt hash this build has no module for) — put a plain password in the config: Telegram.secretKeyHash."
 log_tg_update_error = "An error ({}) occurred while getting Telegram updates (probably an invalid token?)."
 log_tg_notification_error = "An error occurred while sending a notification to chat $YELLOW{}$RESET."
 log_access_attempt = "$MAGENTA@{} (ID: {})$RESET tried to access the control panel. I'm holding him back as best I can!"
