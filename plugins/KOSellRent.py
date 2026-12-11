@@ -4058,9 +4058,11 @@ def tg_doc_dispatch(message):
     user_id = message.from_user.id
     sd = tg.get_state(chat_id, user_id)
     state = sd.get("state", "") if isinstance(sd, dict) else ""
-    if state != f"{P}_bk_file":
+    # Состояние может потеряться при /restart или переключении меню — поэтому
+    # принимаем любой документ, который реально является выгрузкой плагина.
+    if state and state not in (f"{P}_bk_file",):
         return
-    mid = sd.get("mid") or sd.get("message_id")
+    mid = sd.get("mid") or sd.get("message_id") if isinstance(sd, dict) else message.message_id
     back = K()
     back.row(B("◀️ Назад", callback_data=f"{P}_bk"))
     doc = message.document
@@ -4075,6 +4077,8 @@ def tg_doc_dispatch(message):
         _bk_show(chat_id, mid, "❌ Не удалось прочитать файл. Нужен JSON из кнопки «Выгрузка». "
                                "Отправьте другой файл или вернитесь назад.", back)
         return
+    if not isinstance(obj, dict) or obj.get("format") != BACKUP_FORMAT:
+        return  # не наш бэкап — документ просто игнорируем
     try:
         bot.delete_message(chat_id, message.message_id)
     except Exception:
@@ -5950,7 +5954,7 @@ def init(cardinal: "Cardinal"):
             sd = tg.get_state(m.chat.id, m.from_user.id)
             return isinstance(sd, dict) and sd.get("state", "") == f"{P}_bk_file"
 
-        tg.msg_handler(tg_doc_dispatch, func=_doc_filter, content_types=["document"])
+        tg.msg_handler(tg_doc_dispatch, content_types=["document"])
 
     on_new_order.plugin_uuid = UUID
     on_new_message.plugin_uuid = UUID
