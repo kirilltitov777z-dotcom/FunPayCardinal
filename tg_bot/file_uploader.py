@@ -16,6 +16,8 @@ from tg_bot.static_keyboards import CLEAR_STATE_BTN
 from telebot import types
 import logging
 import os
+import re
+import shutil
 
 logger = logging.getLogger("TGBot")  # locale#locale#locale
 
@@ -255,16 +257,37 @@ def init_uploader(cardinal: Cardinal):
         tg.clear_state(m.chat.id, m.from_user.id, True)
         if not check_file(tg, m, type_="py"):
             return
-        if not download_file(tg, m, m.document.file_name, custom_path=f"plugins"):
+        name = m.document.file_name
+        if not download_file(tg, m, name, custom_path="storage/cache"):
+            return
+
+        # Если плагин с таким UUID уже стоит — перезаписываем его файл, а не
+        # создаём копию «(1)»: иначе старый файл продолжает грузиться первым.
+        src = os.path.join("storage/cache", name)
+        target = os.path.join("plugins", name)
+        try:
+            with open(src, "r", encoding="utf-8") as fh:
+                code = fh.read()
+            found = re.search(r'^UUID\s*=\s*["\']([^"\']+)', code, re.M)
+            if found:
+                old = cardinal.plugins.get(found.group(1))
+                if old is not None and old.path:
+                    target = old.path
+            os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+            shutil.copyfile(src, target)
+            os.remove(src)
+        except Exception:
+            logger.debug("TRACEBACK", exc_info=True)
+            bot.send_message(m.chat.id, "❌ Не удалось установить плагин.")
             return
 
         logger.info(f"[IMPORTANT] Пользователь $MAGENTA@{m.from_user.username} (id: {m.from_user.id})$RESET "
-                    f"загрузил в бота плагин $YELLOWplugins/{m.document.file_name}$RESET.")
+                    f"загрузил в бота плагин $YELLOW{target}$RESET.")
 
         keyboard = types.InlineKeyboardMarkup() \
             .add(Button("◀️Назад", callback_data=f"{CBT.PLUGINS_LIST}:{offset}"))
         bot.send_message(m.chat.id,
-                         f"✅ Плагин <code>{utils.escape(m.document.file_name)}</code> успешно загружен.\n\n"
+                         f"✅ Плагин <code>{utils.escape(os.path.basename(target))}</code> обновлён на месте.\n\n"
                          f"⚠️Чтобы плагин активировался, <u><b>перезагрузите FPC!</b></u> (/restart)",
                          reply_markup=keyboard)
 
