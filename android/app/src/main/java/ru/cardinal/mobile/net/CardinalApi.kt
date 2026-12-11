@@ -155,6 +155,22 @@ class CardinalApi(serverUrl: String) {
     suspend fun pluginAction(action: String, uuid: String): JSONObject =
         request("POST", "/api/plugins/$action", JSONObject().put("uuid", uuid))
 
+    /** Настройки плагина: файл, пары ключ-значение и сырой текст. */
+    suspend fun pluginSettings(uuid: String): JSONObject =
+        request("GET", "/api/plugins/settings?uuid=" + URLEncoder.encode(uuid, "UTF-8"))
+
+    /** Сохранение настроек плагина: по полям или сырым текстом. */
+    suspend fun savePluginSettings(
+        uuid: String,
+        values: JSONObject? = null,
+        raw: String? = null,
+    ): JSONObject {
+        val payload = JSONObject().put("uuid", uuid)
+        if (raw != null) payload.put("raw", raw)
+        else payload.put("values", values ?: JSONObject())
+        return request("PUT", "/api/plugins/settings", payload)
+    }
+
     /** Сброс кулдауна и порога приветствий — чтобы проверить приветствие сразу. */
     suspend fun greetingsReset(): JSONObject = post("/api/greetings/reset")
 
@@ -176,6 +192,13 @@ class CardinalApi(serverUrl: String) {
 
     suspend fun tgSend(text: String): JSONObject =
         request("POST", "/api/tg/send", JSONObject().put("text", text))
+
+    /** Статус секретного пароля входа в ПУ: задан ли и можно ли проверить. */
+    suspend fun tgPasswordStatus(): JSONObject = request("GET", "/api/tg/password")
+
+    /** Задать пароль; пустая строка — сбросить (вход по паролю закроется). */
+    suspend fun setTgPassword(password: String): JSONObject =
+        request("POST", "/api/tg/password", JSONObject().put("password", password))
 
     // ------------------------------------------------------------------ //
     //  SSE /api/events — статус бота и журнал вживую

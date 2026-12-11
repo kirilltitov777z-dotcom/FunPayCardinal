@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.json.JSONArray
+import org.json.JSONObject
 import ru.cardinal.mobile.net.CardinalApi
 
 private data class PluginCommand(val command: String, val description: String)
@@ -91,7 +93,7 @@ private fun displayName(context: Context, uri: Uri): String? =
  * в Telegram-ПУ.
  */
 @Composable
-fun PluginsScreen(api: CardinalApi) {
+fun PluginsScreen(api: CardinalApi, onRestartEngine: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var items by remember { mutableStateOf<List<PluginItem>>(emptyList()) }
@@ -184,10 +186,13 @@ fun PluginsScreen(api: CardinalApi) {
             val plugin = selected
             when {
                 plugin != null -> PluginDetail(
+                    api = api,
                     plugin = plugin,
                     running = running,
                     busy = busy,
                     onAction = { act(it, plugin.uuid) },
+                    onMessage = { text, ok -> message = text; error = if (ok) null else text },
+                    onRestartEngine = onRestartEngine,
                 )
 
                 !loaded && error == null -> EmptyHint("Загружаю плагины…")
@@ -251,12 +256,45 @@ private fun PluginCard(
 
 @Composable
 private fun PluginDetail(
+    api: CardinalApi,
     plugin: PluginItem,
     running: Boolean,
     busy: Boolean,
     onAction: (String) -> Unit,
+    onMessage: (String, Boolean) -> Unit,
+    onRestartEngine: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     var confirmDelete by remember(plugin.uuid) { mutableStateOf(false) }
+    // Настройки плагина: файл с парами ключ-значение и режим сырого текста.
+    var settings by remember(plugin.uuid) { mutableStateOf<JSONObject?>(null) }
+    var fields by remember(plugin.uuid) {
+        mutableStateOf<List<Pair<String, String>>>(emptyList())
+    }
+    var newKey by remember(plugin.uuid) { mutableStateOf("") }
+    var newValue by remember(plugin.uuid) { mutableStateOf("") }
+    var rawMode by remember(plugin.uuid) { mutableStateOf(false) }
+    var raw by remember(plugin.uuid) { mutableStateOf("") }
+    var saving by remember(plugin.uuid) { mutableStateOf(false) }
+
+    suspend fun loadSettings() {
+        try {
+            val json = api.pluginSettings(plugin.uuid)
+            settings = json
+            val arr = json.optJSONArray("entries") ?: JSONArray()
+            fields = buildList {
+                for (i in 0 until arr.length()) {
+                    val row = arr.optJSONObject(i) ?: continue
+                    add(row.optString("key") to row.optString("value"))
+                }
+            }
+            raw = json.optString("raw", "")
+        } catch (e: Exception) {
+            onMessage(e.message ?: "не удалось прочитать настройки плагина", false)
+        }
+    }
+
+    LaunchedEffect(plugin.uuid) { loadSettings() }
 
     CardSection(
         title = "О плагине",
@@ -312,11 +350,134 @@ private fun PluginDetail(
         }
     }
 
-    if (plugin.settingsPage) {
-        MessageBar(
-            "У плагина есть своя страница настроек — она открывается в Telegram-боте, меню «Плагины» → «Настроить»",
-            ok = true,
-        )
+    // ------------------------------------------------------------------ //
+    //  Настройки плагина — прямо здесь, без Telegram-меню.
+    // ------------------------------------------------------------------ //
+    CardSection(
+        title = "Настройки плагина",
+        subtitle = settings?.optString("file")?.ifBlank { null } ?: "Файл настроек",
+        trailing = {
+            StatusPill(
+                text = if (settings?.optBoolean("exists") == true) "файл есть" else "новый файл",
+                color = if (settings?.optBoolean("exists") == true) statusOk()
+                else MaterialTheme.colorScheme.outline,
+            )
+        },
+    ) {
+        val cfg = settings
+        if (cfg == null) {
+            Text(
+                "Загружаю настройки…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            val hint = cfg.optString("hint", "")
+            if (hint.isNotBlank()) {
+                Text(
+                    hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+
+            if (rawMode) {
+                OutlinedTextField(
+                    value = raw,
+                    onValueChange = { raw = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Содержимое файла") },
+                    minLines = 5,
+                    maxLines = 14,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccentButton(
+                        "Сохранить текст",
+                        enabled = !saving && !busy,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        scope.launch {
+                            saving = true
+                            try {
+                                val result = api.savePluginSettings(plugin.uuid, raw = raw)
+                                loadSettings()
+                                onMessage("Файл настроек сохранён — перезапускаю движок", true)
+                                if (result.optBoolean("restart")) onRestartEngine()
+                            } catch (e: Exception) {
+                                onMessage(e.message ?: "не удалось сохранить", false)
+                            }
+                            saving = false
+                        }
+                    }
+                    GhostButton("По полям", modifier = Modifier.weight(1f)) { rawMode = false }
+                }
+            } else {
+                fields.forEachIndexed { index, (key, value) ->
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = { text ->
+                            fields = fields.toMutableList().also { it[index] = key to text }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(key) },
+                        singleLine = true,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = newKey,
+                        onValueChange = { newKey = it },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Новый ключ") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = newValue,
+                        onValueChange = { newValue = it },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Значение") },
+                        singleLine = true,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GhostButton("Добавить поле", modifier = Modifier.weight(1f)) {
+                        val key = newKey.trim()
+                        if (key.isNotBlank()) {
+                            fields = fields + (key to newValue)
+                            newKey = ""
+                            newValue = ""
+                        }
+                    }
+                    GhostButton("Как текст", modifier = Modifier.weight(1f)) { rawMode = true }
+                }
+                Spacer(Modifier.height(8.dp))
+                AccentButton(
+                    "Сохранить настройки",
+                    enabled = !saving && !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    scope.launch {
+                        saving = true
+                        try {
+                            val values = JSONObject()
+                            fields.forEach { (key, value) -> values.put(key, value) }
+                            val result = api.savePluginSettings(plugin.uuid, values = values)
+                            loadSettings()
+                            onMessage("Настройки сохранены — перезапускаю движок", true)
+                            if (result.optBoolean("restart")) onRestartEngine()
+                        } catch (e: Exception) {
+                            onMessage(e.message ?: "не удалось сохранить", false)
+                        }
+                        saving = false
+                    }
+                }
+            }
+        }
     }
 
     CardSection(title = "Управление") {

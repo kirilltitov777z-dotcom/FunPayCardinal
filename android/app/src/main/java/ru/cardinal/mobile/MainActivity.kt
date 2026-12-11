@@ -34,10 +34,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import ru.cardinal.mobile.engine.EngineController
@@ -175,6 +177,12 @@ private fun AppShell(
     var showAppSettings by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val engine = remember { EngineController(context.applicationContext) }
+    val scope = rememberCoroutineScope()
+    // Настройки плагина и пароль ПУ применяются только при старте бота —
+    // перезапускаем движок отсюда: из Python поток бота не убить.
+    val restartEngine: () -> Unit = {
+        scope.launch { engine.recycle(wanted = true) }
+    }
 
     // Нижняя панель — плавающая «таблетка»: скруглённая, с тонкой рамкой и
     // отступом от краёв; системная полоса жестов остаётся под ней.
@@ -252,9 +260,9 @@ private fun AppShell(
                     )
 
                     Tab.CONFIG -> ConfigScreen(api)
-                    Tab.PLUGINS -> PluginsScreen(api)
+                    Tab.PLUGINS -> PluginsScreen(api, onRestartEngine = restartEngine)
                     Tab.LOGS -> LogsScreen(api)
-                    Tab.TG -> TgScreen(api)
+                    Tab.TG -> TgScreen(api, onRestartEngine = restartEngine)
                 }
             }
         }

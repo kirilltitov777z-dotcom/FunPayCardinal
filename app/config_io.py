@@ -148,6 +148,31 @@ class ConfigStore:
             with open(self.path, "r", encoding="utf-8") as fh:
                 return fh.read()
 
+    def secret_key_hash(self) -> str:
+        """Хеш секретного пароля ПУ Telegram (только для проверки статуса)."""
+        with self._lock:
+            parser = self._read() if self.exists else None
+            return (parser.get("Telegram", "secretKeyHash", fallback="")
+                    if parser else "")
+
+    def set_secret_key_hash(self, value: str) -> dict:
+        """Записывает хеш пароля, не задевая остальные настройки конфига."""
+        with self._lock:
+            parser = self._read() if self.exists else configparser.ConfigParser(
+                delimiters=(":",), interpolation=None)
+            parser.optionxform = str
+            if not parser.has_section("Telegram"):
+                parser.add_section("Telegram")
+            parser.set("Telegram", "secretKeyHash", str(value or ""))
+            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                parser.write(fh)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, self.path)
+        return {"ok": True, "path": self.path}
+
     def write_raw(self, raw: str) -> dict:
         """
         Сохраняет сырой текст, предварительно убедившись, что это валидный INI.

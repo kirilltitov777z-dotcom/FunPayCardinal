@@ -25,6 +25,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -40,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -62,7 +65,7 @@ private fun tsText(ts: Long): String =
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TgScreen(api: CardinalApi) {
+fun TgScreen(api: CardinalApi, onRestartEngine: () -> Unit = {}) {
     val context = LocalContext.current
     val prefs = remember {
         context.getSharedPreferences("cardinal", Context.MODE_PRIVATE)
@@ -78,7 +81,16 @@ fun TgScreen(api: CardinalApi) {
     var error by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
 
+    // Пароль входа в ПУ Telegram — задаётся здесь же, без правки конфига.
+    var passStatus by remember { mutableStateOf<JSONObject?>(null) }
+    var passOpen by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var passBusy by remember { mutableStateOf(false) }
+    var passMessage by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(Unit) {
+        runCatching { passStatus = api.tgPasswordStatus() }
         while (true) {
             try {
                 info = api.tgInfo()
@@ -123,6 +135,31 @@ fun TgScreen(api: CardinalApi) {
         val url = if (username.isNotBlank()) "https://t.me/$username" else "https://t.me"
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
             .onFailure { error = "Telegram не установлен" }
+    }
+
+    fun savePassword(clear: Boolean = false) {
+        if (passBusy || (!clear && password.isBlank())) return
+        scope.launch {
+            passBusy = true
+            passMessage = null
+            try {
+                val result = api.setTgPassword(if (clear) "" else password)
+                // Статус читаем до перезапуска движка — после recycle порт
+                // несколько секунд недоступен, а ответ уже сохранён на диске.
+                runCatching { passStatus = api.tgPasswordStatus() }
+                password = ""
+                passMessage = when {
+                    !result.optBoolean("set") -> "Пароль сброшен — вход по паролю закрыт"
+                    else -> "Пароль задан — перезапускаю движок"
+                }
+                passOpen = false
+                if (result.optBoolean("restart")) onRestartEngine()
+            } catch (e: Exception) {
+                // Сообщение об ошибке API приходит как текст ошибки ответа.
+                passMessage = e.message ?: "не удалось сохранить пароль"
+            }
+            passBusy = false
+        }
     }
 
     val tg = info
@@ -191,6 +228,99 @@ fun TgScreen(api: CardinalApi) {
                     enabled = true,
                     modifier = Modifier.weight(1f),
                 ) { openTelegram() }
+            }
+        }
+
+        // -------------------------------------------------------------- //
+        //  Пароль входа в Telegram-ПУ: задаётся прямо в приложении.
+        // -------------------------------------------------------------- //
+        CardSection(
+            title = "Пароль ПУ",
+            subtitle = when {
+                passStatus == null -> "Проверяю…"
+                passStatus?.optBoolean("set") == true -> "Вход в ПУ по команде /menu"
+                else -> "Пароль не задан — вход в ПУ закрыт"
+            },
+            trailing = {
+                when {
+                    passStatus == null -> StatusPill("…", MaterialTheme.colorScheme.outline)
+                    passStatus?.optBoolean("set") == true &&
+                            passStatus?.optBoolean("usable") == true ->
+                        StatusPill("задан", statusOk())
+
+                    passStatus?.optBoolean("set") == true ->
+                        StatusPill("старый хеш", statusWarn())
+
+                    else -> StatusPill("не задан", statusErr())
+                }
+            },
+        ) {
+            if (passStatus?.optBoolean("set") == true &&
+                passStatus?.optBoolean("usable") == false
+            ) {
+                Text(
+                    "Пароль записан bcrypt-хешем, который не проверить в Android-сборке — задайте его заново",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = statusWarn(),
+                )
+                Spacer(Modifier.height(6.dp))
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AccentButton(
+                    if (passOpen) "Свернуть" else "Задать пароль",
+                    enabled = !passBusy,
+                    modifier = Modifier.weight(1f),
+                ) { passOpen = !passOpen }
+                if (passStatus?.optBoolean("set") == true) {
+                    GhostButton(
+                        "Сбросить",
+                        enabled = !passBusy,
+                        modifier = Modifier.weight(1f),
+                    ) { savePassword(clear = true) }
+                }
+            }
+
+            if (passOpen) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Новый пароль") },
+                    placeholder = { Text("Минимум 8 символов, буквы и цифра") },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None
+                    else PasswordVisualTransformation(),
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "От 8 символов: заглавная, строчная буква и цифра. После сохранения бот перезапустится, пароль хранится хешем.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GhostButton(
+                        if (showPassword) "Скрыть" else "Показать",
+                        modifier = Modifier.weight(1f),
+                    ) { showPassword = !showPassword }
+                    AccentButton(
+                        "Сохранить",
+                        enabled = !passBusy && password.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                    ) { savePassword() }
+                }
+            }
+
+            passMessage?.let { text ->
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (text.startsWith("Пароль")) statusOk() else statusErr(),
+                )
             }
         }
 

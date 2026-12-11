@@ -550,6 +550,47 @@ def test_static_traversal_blocked():
             server.server_close()
 
 
+def test_plugin_settings_roundtrip():
+    """Настройки плагина: чтение, запись по полям и сырым текстом."""
+    from app import plugin_settings
+    import tempfile
+    import types
+
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "plugins"))
+        plugin = types.SimpleNamespace(
+            path="plugins/demo.py", uuid="11111111-1111-4111-8111-111111111111",
+            name="Demo", settings_page=True, plugin=types.SimpleNamespace(),
+        )
+        first = plugin_settings.read(td, plugin)
+        assert first["file"] == "plugins/demo.json" and not first["exists"]
+
+        plugin_settings.write(td, plugin, values={"foo": "bar", "number": 2})
+        loaded = plugin_settings.read(td, plugin)
+        assert loaded["values"]["foo"] == "bar"
+        assert loaded["values"]["number"] == "2"
+        assert loaded["exists"]
+
+        plugin_settings.write(td, plugin, raw='{"only": "this"}')
+        assert plugin_settings.read(td, plugin)["values"] == {"only": "this"}
+
+
+def test_telegram_password_hash_stored():
+    """Пароль ПУ сохраняется хешем и проверяется без plaintext в конфиге."""
+    from Utils import cardinal_tools
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        store = ConfigStore(os.path.join(td, "_main.cfg"))
+        password = "SecretPass1"
+        store.set_secret_key_hash(cardinal_tools.hash_password(password))
+        stored = store.secret_key_hash()
+        assert not cardinal_tools.secret_key_unset(stored)
+        assert cardinal_tools.check_password(password, stored)
+        store.set_secret_key_hash("")
+        assert cardinal_tools.secret_key_unset(store.secret_key_hash())
+
+
 # ─────────────────────────── Прогон ───────────────────────────
 
 def _run_all() -> int:

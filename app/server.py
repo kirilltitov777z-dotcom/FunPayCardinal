@@ -181,6 +181,75 @@ class AppContext:
         items.sort(key=lambda i: (not i["pinned"], i["name"].lower()))
         return {"plugins": items, "running": self.bot.running}
 
+    def _plugin(self, uuid: str):
+        cardinal = self.bot.cardinal
+        if cardinal is None:
+            raise NotConfigured("Бот не запущен — плагины доступны после старта")
+        plugin = cardinal.plugins.get(uuid)
+        if plugin is None:
+            raise ConfigValueError("-", "uuid", "плагин не найден — обновите список")
+        return plugin
+
+    def plugin_settings(self, uuid: str) -> dict:
+        """Файл настроек плагина для приложения: пары ключ-значение и текст."""
+        from . import plugin_settings
+        return plugin_settings.read(self.cwd, self._plugin(uuid))
+
+    def save_plugin_settings(self, uuid: str, payload: dict) -> dict:
+        from . import plugin_settings
+        plugin = self._plugin(uuid)
+        if payload.get("raw") is not None:
+            result = plugin_settings.write(self.cwd, plugin, raw=payload["raw"])
+        else:
+            result = plugin_settings.write(self.cwd, plugin,
+                                           values=payload.get("values", {}))
+        logging.getLogger("plugins").info(
+            "Настройки плагина %s сохранены в %s", plugin.name, result["file"])
+        return result
+
+    # ------------------------------------------------------------------ #
+    #  Секретный пароль входа в Telegram-ПУ
+    # ------------------------------------------------------------------ #
+
+    def tg_password_status(self) -> dict:
+        from Utils import cardinal_tools
+        stored = self.config.secret_key_hash()
+        return {
+            "set": not cardinal_tools.secret_key_unset(stored),
+            "usable": not cardinal_tools.secret_key_unusable(stored),
+        }
+
+    def set_tg_password(self, password: str) -> dict:
+        """
+        Задаёт (или очищает) пароль входа в ПУ бота: plaintext в API не живёт,
+        сразу пишется хеш — такой же, как у first_setup и check_password.
+        """
+        from Utils import cardinal_tools
+        password = str(password or "").strip()
+        if not password:
+            self.config.set_secret_key_hash("")
+            result = {"ok": True, "set": False, "password": None}
+        else:
+            if len(password) < 8:
+                raise ConfigValueError("-", "password", "минимум 8 символов")
+            if password.lower() == password or password.upper() == password:
+                raise ConfigValueError("-", "password", "нужны заглавные и строчные буквы")
+            if not any(ch.isdigit() for ch in password):
+                raise ConfigValueError("-", "password", "нужна хотя бы одна цифра")
+            hashed = cardinal_tools.hash_password(password)
+            self.config.set_secret_key_hash(hashed)
+            result = {
+                "ok": True,
+                "set": True,
+                "password": "bcrypt" if hashed.startswith("$2") else "fpc$1$",
+            }
+        self.reset_fp()
+        self.reload_bot_config()
+        # Telegram создаётся при старте бота: приложение перезапускает движок
+        # само (EngineController.recycle) — из Python поток бота не убить.
+        result["restart"] = True
+        return result
+
     def upload_plugin(self, filename: str, data: bytes) -> dict:
         """
         Кладёт плагин в plugins/ и подключает его к живому боту.
@@ -420,6 +489,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._stream()
             if path == "/api/plugins":
                 return self._send(_json(self.ctx.plugins()))
+            if path == "/api/plugins/settings":
+                uuid = parse_qs(url.query).get("uuid", [""])[0]
+                return self._send(_json(self.ctx.plugin_settings(uuid)))
+            if path == "/api/tg/password":
+                return self._send(_json(self.ctx.tg_password_status()))
             if _CHAT_ID.match(path) and path.endswith("/messages"):
                 return self._send(_json({"error": "метод не поддерживается"}, 405))
             if _CHAT_ID.match(path):
@@ -462,6 +536,14 @@ class Handler(BaseHTTPRequestHandler):
                 payload = self._body()
                 action = path.rsplit("/", 1)[1]
                 return self._send(_json(self.ctx.plugin_action(action, str(payload.get("uuid", "")))))
+            if path == "/api/plugins/settings":
+                payload = self._body()
+                return self._send(_json(self.ctx.save_plugin_settings(
+                    str(payload.get("uuid", "")), payload)))
+            if path == "/api/tg/password":
+                payload = self._body()
+                return self._send(_json(self.ctx.set_tg_password(
+                    str(payload.get("password", "")))))
             if path == "/api/tg/send":
                 from . import tgbridge
                 bridge = tgbridge.current()
