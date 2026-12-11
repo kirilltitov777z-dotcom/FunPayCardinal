@@ -195,6 +195,40 @@ class AppContext:
         from . import plugin_settings
         return plugin_settings.read(self.cwd, self._plugin(uuid))
 
+    def repair_plugin(self, uuid: str, code: str) -> dict:
+        """Перезаписывает все файлы плагина с данным UUID, не удаляя их."""
+        import re
+        if not uuid or len(code) < 10000 or "BIND_TO_PRE_INIT" not in code:
+            raise ValueError("передан не код плагина")
+        if f'UUID = "{uuid}"' not in code:
+            raise ValueError("UUID в коде не совпадает")
+        try:
+            compile(code, "<plugin>", "exec")
+        except SyntaxError as exc:
+            raise ValueError(f"синтаксическая ошибка в коде: {exc}") from exc
+
+        folder = os.path.join(self.cwd, "plugins")
+        updated: list[str] = []
+        if os.path.isdir(folder):
+            for name in os.listdir(folder):
+                if not name.endswith(".py"):
+                    continue
+                path = os.path.join(folder, name)
+                try:
+                    with open(path, "r", encoding="utf-8") as fh:
+                        text = fh.read()
+                except OSError:
+                    continue
+                if re.search(r'^UUID\s*=\s*["\']' + re.escape(uuid) + r'["\']', text, re.M):
+                    tmp = path + ".tmp"
+                    with open(tmp, "w", encoding="utf-8") as fh:
+                        fh.write(code)
+                        fh.flush()
+                        os.fsync(fh.fileno())
+                    os.replace(tmp, path)
+                    updated.append("plugins/" + name)
+        return {"ok": True, "updated": updated}
+
     def save_plugin_import(self, content: str) -> dict:
         """Кладёт JSON-выгрузку в storage/plugins/kosell_rent/import.json."""
         import json
@@ -570,6 +604,12 @@ class Handler(BaseHTTPRequestHandler):
                 payload = self._body()
                 return self._send(_json(self.ctx.save_plugin_import(
                     str(payload.get("content", "")))))
+            if path == "/api/plugins/repair":
+                # Перезаписывает все копии плагина с этим UUID свежим кодом:
+                # старый загруженный файл перестаёт перекрывать встроенный.
+                payload = self._body()
+                return self._send(_json(self.ctx.repair_plugin(
+                    str(payload.get("uuid", "")), str(payload.get("code", "")))))
             if path == "/api/tg/send":
                 from . import tgbridge
                 bridge = tgbridge.current()
