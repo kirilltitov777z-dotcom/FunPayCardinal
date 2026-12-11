@@ -85,3 +85,5 @@ jobs:
           retention-days: 30
 
 # Пересборка: актуальный KOSell Rent с импортом бэкапа без состояния.
+
+# Пересборка: импорт бэкапа через /api/plugins/import + /kosload.

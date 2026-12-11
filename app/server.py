@@ -195,6 +195,26 @@ class AppContext:
         from . import plugin_settings
         return plugin_settings.read(self.cwd, self._plugin(uuid))
 
+    def save_plugin_import(self, content: str) -> dict:
+        """Кладёт JSON-выгрузку в storage/plugins/kosell_rent/import.json."""
+        import json
+        try:
+            obj = json.loads(content)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"некорректный JSON: {exc}") from exc
+        if not isinstance(obj, dict) or obj.get("format") != "kosell_rent_backup":
+            raise ValueError("это не выгрузка KOSell Rent")
+        folder = os.path.join(self.cwd, "storage", "plugins", "kosell_rent")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "import.json")
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+        return {"ok": True, "path": "storage/plugins/kosell_rent/import.json"}
+
     def save_plugin_settings(self, uuid: str, payload: dict) -> dict:
         from . import plugin_settings
         plugin = self._plugin(uuid)
@@ -544,6 +564,12 @@ class Handler(BaseHTTPRequestHandler):
                 payload = self._body()
                 return self._send(_json(self.ctx.set_tg_password(
                     str(payload.get("password", "")))))
+            if path == "/api/plugins/import":
+                # Получаем выгрузку плагина напрямую (без Telegram-документа):
+                # приложение затем применяет её командой /kosload.
+                payload = self._body()
+                return self._send(_json(self.ctx.save_plugin_import(
+                    str(payload.get("content", "")))))
             if path == "/api/tg/send":
                 from . import tgbridge
                 bridge = tgbridge.current()

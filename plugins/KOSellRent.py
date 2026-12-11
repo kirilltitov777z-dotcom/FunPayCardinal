@@ -5836,6 +5836,34 @@ def tg_ac_edit_field(call):
         pass
 
 
+def tg_import_file(message):
+    """Применить выгрузку, которую приложение положило в import.json."""
+    path = os.path.join(PLUGIN_DIR, "import.json")
+    try:
+        chat_id = message.chat.id
+        with open(path, "r", encoding="utf-8") as fh:
+            obj = json.load(fh)
+        clean, err = _backup_validate(obj)
+        if err:
+            bot.send_message(chat_id, f"❌ {err}")
+            return
+        snap = _backup_apply(clean)
+        bot.send_message(chat_id,
+                         f"✅ Данные загружены\n\n{_backup_counts(clean)}\n\n"
+                         f"Копия прежних данных: <code>{_html.escape(snap)}</code>",
+                         parse_mode="HTML")
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    except FileNotFoundError:
+        bot.send_message(message.chat.id,
+                         "❌ Файл import.json не найден — приложение ещё не передало выгрузку.")
+    except Exception as exc:  # noqa: BLE001
+        logger.error(f"{LP} import file failed: {exc}", exc_info=True)
+        bot.send_message(message.chat.id, f"❌ Не удалось применить выгрузку: {exc}")
+
+
 def init(cardinal: "Cardinal"):
     global tg, bot, cardinal_instance
     tg = cardinal.telegram
@@ -5938,6 +5966,10 @@ def init(cardinal: "Cardinal"):
 
         for handler, cond in handlers:
             tg.cbq_handler(_safe(handler), cond)
+
+        # Надёжный путь импорта: файл уже лежит в storage/plugins/kosell_rent/
+        # (передан приложением через /api/plugins/import).
+        tg.msg_handler(tg_import_file, commands=["kosload"])
 
         def _msg_filter(m):
             sd = tg.get_state(m.chat.id, m.from_user.id)
