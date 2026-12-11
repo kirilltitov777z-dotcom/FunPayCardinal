@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -40,6 +41,14 @@ import org.json.JSONObject
 import ru.cardinal.mobile.net.CardinalApi
 
 private data class PluginCommand(val command: String, val description: String)
+
+/** Поле настроек плагина: ключ, значение, признак секрета и JSON-структуры. */
+private data class SettingField(
+    val key: String,
+    val value: String,
+    val secret: Boolean = false,
+    val structured: Boolean = false,
+)
 
 private data class PluginItem(
     val uuid: String,
@@ -269,8 +278,9 @@ private fun PluginDetail(
     // Настройки плагина: файл с парами ключ-значение и режим сырого текста.
     var settings by remember(plugin.uuid) { mutableStateOf<JSONObject?>(null) }
     var fields by remember(plugin.uuid) {
-        mutableStateOf<List<Pair<String, String>>>(emptyList())
+        mutableStateOf<List<SettingField>>(emptyList())
     }
+    var revealSecrets by remember(plugin.uuid) { mutableStateOf(false) }
     var newKey by remember(plugin.uuid) { mutableStateOf("") }
     var newValue by remember(plugin.uuid) { mutableStateOf("") }
     var rawMode by remember(plugin.uuid) { mutableStateOf(false) }
@@ -285,7 +295,14 @@ private fun PluginDetail(
             fields = buildList {
                 for (i in 0 until arr.length()) {
                     val row = arr.optJSONObject(i) ?: continue
-                    add(row.optString("key") to row.optString("value"))
+                    add(
+                        SettingField(
+                            key = row.optString("key"),
+                            value = row.optString("value"),
+                            secret = row.optBoolean("secret"),
+                            structured = row.optBoolean("structured"),
+                        )
+                    )
                 }
             }
             raw = json.optString("raw", "")
@@ -414,17 +431,33 @@ private fun PluginDetail(
                     GhostButton("По полям", modifier = Modifier.weight(1f)) { rawMode = false }
                 }
             } else {
-                fields.forEachIndexed { index, (key, value) ->
+                fields.forEachIndexed { index, field ->
                     OutlinedTextField(
-                        value = value,
+                        value = field.value,
                         onValueChange = { text ->
-                            fields = fields.toMutableList().also { it[index] = key to text }
+                            fields = fields.toMutableList().also {
+                                it[index] = it[index].copy(value = text)
+                            }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text(key) },
-                        singleLine = true,
+                        label = {
+                            Text(if (field.secret) "${field.key} (скрыт)" else field.key)
+                        },
+                        singleLine = !field.structured,
+                        minLines = if (field.structured) 3 else 1,
+                        maxLines = if (field.structured) 10 else 1,
+                        visualTransformation = if (field.secret && !revealSecrets)
+                            PasswordVisualTransformation()
+                        else androidx.compose.ui.text.input.VisualTransformation.None,
                     )
                     Spacer(Modifier.height(4.dp))
+                }
+                if (fields.any { it.secret }) {
+                    GhostButton(
+                        if (revealSecrets) "Скрыть ключи" else "Показать ключи",
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { revealSecrets = !revealSecrets }
+                    Spacer(Modifier.height(6.dp))
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -448,7 +481,7 @@ private fun PluginDetail(
                     GhostButton("Добавить поле", modifier = Modifier.weight(1f)) {
                         val key = newKey.trim()
                         if (key.isNotBlank()) {
-                            fields = fields + (key to newValue)
+                            fields = fields + SettingField(key, newValue)
                             newKey = ""
                             newValue = ""
                         }
@@ -465,7 +498,7 @@ private fun PluginDetail(
                         saving = true
                         try {
                             val values = JSONObject()
-                            fields.forEach { (key, value) -> values.put(key, value) }
+                            fields.forEach { field -> values.put(field.key, field.value) }
                             val result = api.savePluginSettings(plugin.uuid, values = values)
                             loadSettings()
                             onMessage("Настройки сохранены — перезапускаю движок", true)

@@ -571,8 +571,51 @@ def test_plugin_settings_roundtrip():
         assert loaded["values"]["number"] == "2"
         assert loaded["exists"]
 
+        plugin_settings.write(td, plugin, values={"api_key": "secret123", "texts": {"hi": "there"}})
+        loaded = plugin_settings.read(td, plugin)
+        masked = loaded["values"]["api_key"]
+        assert masked.startswith("••••")
+        assert json.loads(loaded["values"]["texts"]) == {"hi": "there"}
+        entry = next(e for e in loaded["entries"] if e["key"] == "texts")
+        assert entry["structured"] and entry["secret"] is False
+
+        # Маски не должны затирать настоящий ключ, структура — остаётся структурой.
+        plugin_settings.write(td, plugin, values={
+            "api_key": "••••1234", "texts": '{"hi": "new"}',
+        })
+        loaded = plugin_settings.read(td, plugin)
+        assert loaded["values"]["api_key"] == masked
+        assert "secret123" in open(os.path.join(td, "plugins/demo.json"), encoding="utf-8").read()
+
         plugin_settings.write(td, plugin, raw='{"only": "this"}')
         assert plugin_settings.read(td, plugin)["values"] == {"only": "this"}
+
+
+def test_plugin_settings_explicit_file():
+    """KOSell Rent держит настройки в SETTINGS_FILE — приложение обязано найти."""
+    from app import plugin_settings
+    import tempfile
+    import types
+
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "storage", "plugins", "kosell_rent"))
+        rel = "storage/plugins/kosell_rent/settings.json"
+        with open(os.path.join(td, rel), "w", encoding="utf-8") as fh:
+            fh.write('{"api_key": "k", "enabled": true}')
+        plugin = types.SimpleNamespace(
+            path="plugins/KOSellRent.py", uuid="11111111-1111-4111-8111-111111111111",
+            name="KOSell Rent", settings_page=True,
+            plugin=types.SimpleNamespace(SETTINGS_FILE=rel),
+        )
+        data = plugin_settings.read(td, plugin)
+        assert data["file"] == rel
+        assert data["values"]["api_key"].startswith("••••")
+        assert data["values"]["enabled"] == "true"
+
+        # Даже если файл ещё не создан — пишем туда, откуда плагин читает.
+        fresh = "storage/plugins/kosell_rent/fresh.json"
+        plugin.plugin.SETTINGS_FILE = fresh
+        assert plugin_settings.read(td, plugin)["file"] == fresh
 
 
 def test_telegram_password_hash_stored():

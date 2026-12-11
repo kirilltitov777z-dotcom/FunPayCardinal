@@ -23,10 +23,19 @@ import os
 import re
 from typing import Any
 
+from .config_io import MASK, mask_secret
+
 __all__ = ["read", "write"]
 
 _KEY = re.compile(r"^[\w.\- ]{1,120}$", re.UNICODE)
 _EXTS = (".json", ".cfg", ".ini")
+_SECRET_WORDS = ("key", "token", "secret", "password", "passwd", "apikey")
+
+
+def _is_secret(key: str) -> bool:
+    """api_key / token / secret / password — маскируются в ответе приложению."""
+    parts = re.split(r"[^a-z0-9]+", str(key).lower())
+    return any(part in _SECRET_WORDS for part in parts)
 
 
 def _rel(path: str) -> str | None:
@@ -39,17 +48,22 @@ def _rel(path: str) -> str | None:
     return norm
 
 
-def _candidates(cwd: str, plugin: Any) -> list[str]:
+def _explicit(cwd: str, plugin: Any) -> list[str]:
+    """Файл, который плагин объявил сам (KOSell Rent: SETTINGS_FILE)."""
     module = getattr(plugin, "plugin", None)
+    out: list[str] = []
+    for attr in ("SETTINGS_FILE", "CONFIG_FILE", "SETTINGS_PATH", "CONFIG_PATH"):
+        value = getattr(module, attr, None)
+        safe = _rel(value) if isinstance(value, str) else None
+        if safe and safe not in out:
+            out.append(safe)
+    return out
+
+
+def _candidates(cwd: str, plugin: Any) -> list[str]:
     stem = os.path.splitext(os.path.basename(getattr(plugin, "path", "") or ""))[0]
     uuid = getattr(plugin, "uuid", "") or ""
     bases: list[str] = []
-    for attr in ("SETTINGS_FILE", "CONFIG_FILE", "SETTINGS_PATH", "CONFIG_PATH"):
-        value = getattr(module, attr, None)
-        if isinstance(value, str) and value.strip():
-            safe = _rel(value)
-            if safe:
-                bases.append(safe)
     if stem:
         for suffix in ("", "_config", "_settings"):
             for ext in _EXTS:
@@ -87,6 +101,11 @@ def _default_file(cwd: str, plugin: Any) -> str:
 
 
 def resolve(cwd: str, plugin: Any) -> str:
+    # Явно объявленный плагином файл имеет приоритет, даже если его ещё нет:
+    # лучше создать settings.json там, где плагин его точно прочитает.
+    explicit = _explicit(cwd, plugin)
+    if explicit:
+        return explicit[0]
     found = _candidates(cwd, plugin)
     return found[0] if found else _default_file(cwd, plugin)
 
@@ -111,20 +130,36 @@ def read(cwd: str, plugin: Any) -> dict:
     fmt = "json" if rel.lower().endswith(".json") else "ini"
     raw = ""
     values: dict[str, str] = {}
+    structured: set[str] = set()
     if exists:
         with open(path, "r", encoding="utf-8", errors="replace") as fh:
             raw = fh.read()
         parsed = _parse(raw, fmt)
         if fmt == "json":
             for key, value in parsed.items():
-                values[str(key)] = value if isinstance(value, str) else json.dumps(
-                    value, ensure_ascii=False)
+                name = str(key)
+                if isinstance(value, str):
+                    values[name] = mask_secret(value) if _is_secret(name) else value
+                else:
+                    # Словари/списки отдаём как JSON-строку: приложение редактирует
+                    # их текстом, а write() разберёт обратно в структуру.
+                    values[name] = json.dumps(value, ensure_ascii=False)
+                    structured.add(name)
         else:
             for section in parsed.sections():
                 for key, value in parsed.items(section):
-                    values[f"{section}.{key}"] = value
+                    name = f"{section}.{key}"
+                    values[name] = mask_secret(value) if _is_secret(name) else value
 
-    entries = [{"key": k, "value": v} for k, v in values.items()]
+    entries = [
+        {
+            "key": k,
+            "value": v,
+            "secret": _is_secret(k),
+            "structured": k in structured,
+        }
+        for k, v in values.items()
+    ]
     hint = ""
     if getattr(plugin, "settings_page", False):
         hint = ("У плагина есть своя страница в Telegram («Плагины» → «Настройки»). "
@@ -157,11 +192,31 @@ def _clean_values(values: Any) -> dict[str, str]:
         key = str(key).strip()
         if not _KEY.match(key):
             raise ValueError(f"недопустимое имя поля: {key!r}")
-        text = "" if value is None else str(value)
+        # Словари/списки приходят из API JSON — сохраняем их как JSON-строку,
+        # иначе str() даст питоновские кавычки и плагин не прочитает файл.
+        if isinstance(value, (dict, list)):
+            text = json.dumps(value, ensure_ascii=False)
+        else:
+            text = "" if value is None else str(value)
         if len(text) > 20000:
             raise ValueError(f"слишком длинное значение поля {key!r}")
         out[key] = text
     return out
+
+
+def _restore(name: str, text: str):
+    """Возвращает структуру из JSON-строки; маску секрета не пишем обратно."""
+    if _is_secret(name) and text.strip().startswith(MASK):
+        return None
+    stripped = text.lstrip()
+    if stripped.startswith(("{", "[")):
+        try:
+            decoded = json.loads(text)
+            if isinstance(decoded, (dict, list)):
+                return decoded
+        except Exception:  # noqa: BLE001 - оставляем как строку
+            pass
+    return text
 
 
 def write(cwd: str, plugin: Any, values: Any = None, raw: Any = None) -> dict:
@@ -173,6 +228,9 @@ def write(cwd: str, plugin: Any, values: Any = None, raw: Any = None) -> dict:
 
     if raw is not None:
         text = str(raw)
+        if MASK in text:
+            raise ValueError("в тексте есть замаскированные секреты — введите ключ заново "
+                             "или сохраняйте по полям")
         parsed = _parse(text, fmt)  # валидация до записи
         if fmt == "json":
             text = json.dumps(parsed, ensure_ascii=False, indent=2)
@@ -184,10 +242,14 @@ def write(cwd: str, plugin: Any, values: Any = None, raw: Any = None) -> dict:
             {} if fmt == "json" else _parse("", fmt))
         if fmt == "json":
             for key, value in changes.items():
-                parsed[key] = value
+                restored = _restore(key, value)
+                if restored is not None:
+                    parsed[key] = restored
             text = json.dumps(parsed, ensure_ascii=False, indent=2)
         else:
             for key, value in changes.items():
+                if _is_secret(key) and value.strip().startswith(MASK):
+                    continue
                 if "." in key:
                     section, field = key.split(".", 1)
                 else:

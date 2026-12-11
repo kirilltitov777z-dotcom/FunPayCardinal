@@ -1,5 +1,8 @@
 name: Сборка Android APK
 
+# В APK вместе с движком уезжает плагин KOSell Rent (plugins/KOSellRent.py):
+# он лежит в исходниках Python, которые Chaquopy копирует из корня репозитория.
+
 on:
   push:
     branches: ["**"]
