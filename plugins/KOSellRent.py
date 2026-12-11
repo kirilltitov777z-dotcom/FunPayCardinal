@@ -5940,7 +5940,9 @@ def init(cardinal: "Cardinal"):
             if not sd:
                 return False
             st = sd.get("state", "") if isinstance(sd, dict) else ""
-            return st.startswith(P)
+            # Загрузка бэкапа — это документ, его ведёт tg_doc_dispatch.
+            # Иначе текстовый хендлер съедает JSON-файл и молча его удаляет.
+            return st.startswith(P) and st != f"{P}_bk_file"
 
         tg.msg_handler(tg_msg_dispatch, func=_msg_filter)
 
