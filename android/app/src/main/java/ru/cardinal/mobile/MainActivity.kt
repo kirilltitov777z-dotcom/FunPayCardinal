@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.launch
+import java.io.File
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import ru.cardinal.mobile.engine.EngineController
@@ -60,6 +61,7 @@ private const val DEFAULT_SERVER = "http://127.0.0.1:8765"
 private const val KEY_THEME = "theme_mode"        // system | light | dark
 private const val KEY_DYNAMIC = "dynamic_color"   // Material You
 private const val KEY_AUTO_START = "auto_start_engine"
+private const val KEY_BUILD_CODE = "last_version_code"
 
 private const val THEME_SYSTEM = "system"
 
@@ -89,6 +91,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+        // Chaquopy распаковывает Python-код в files/chaquopy один раз и при
+        // обновлении APK может оставить старый код — тогда новые эндпоинты
+        // и плагины не появляются. Чистим распаковку только при смене версии.
+        @Suppress("DEPRECATION")
+        val code = packageManager.getPackageInfo(packageName, 0).versionCode
+        if (prefs.getInt(KEY_BUILD_CODE, 0) != code) {
+            runCatching { File(filesDir, "chaquopy").deleteRecursively() }
+            prefs.edit().putInt(KEY_BUILD_CODE, code).apply()
+        }
+
         val savedUrl = prefs.getString(KEY_SERVER, DEFAULT_SERVER) ?: DEFAULT_SERVER
         val api = CardinalApi(savedUrl)
 
