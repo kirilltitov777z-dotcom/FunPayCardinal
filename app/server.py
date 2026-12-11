@@ -77,6 +77,40 @@ class AppContext:
         self.config = ConfigStore(config_path)
         self._fp: FunPayClient | None = None
         self._fp_lock = threading.RLock()
+        self._repair_bundled_plugins()
+
+    def _repair_bundled_plugins(self) -> None:
+        """
+        При старте перезаписываем старые копии KOSell Rent свежим кодом
+        из APK: загруженный когда-то файл не должен перекрывать встроенный плагин.
+        Настройки, лоты и аренды лежат в отдельных файлах и не трогаются.
+        """
+        import re
+        here = os.path.dirname(os.path.abspath(__file__))
+        candidates = [
+            os.path.join(self.cwd, "plugins", "KOSellRent.py"),
+            os.path.abspath(os.path.join(here, "..", "plugins", "KOSellRent.py")),
+        ]
+        code = None
+        for path in candidates:
+            if not os.path.isfile(path):
+                continue
+            try:
+                text = open(path, "r", encoding="utf-8").read()
+            except OSError:
+                continue
+            if "BIND_TO_PRE_INIT" in text and "kosload" in text:
+                code = text
+                break
+        if code is None:
+            return
+        found = re.search(r'^UUID\s*=\s*["\']([^"\']+)', code, re.M)
+        if not found:
+            return
+        try:
+            self.repair_plugin(found.group(1), code)
+        except Exception:  # noqa: BLE001 - пуск приложения не должен падать
+            logger.debug("TRACEBACK", exc_info=True)
 
     # ------------------------------------------------------------------ #
 
