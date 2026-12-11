@@ -291,6 +291,10 @@ PLUGIN_INFO_URLS = [
 ]
 UPDATE_CHECK_SEC = 1800
 SELF_PATH = os.path.abspath(__file__)
+SELF_UPDATE_URL = (
+    "https://raw.githubusercontent.com/kirilltitov777z-dotcom/FunPayCardinal/"
+    "main/plugins/KOSellRent.py"
+)
 UPDATE_PENDING_FILE = os.path.join(PLUGIN_DIR, "update_pending.json")
 AC_DEBUG = False
 AC_CREATE_DELAY = 2.5
@@ -5878,6 +5882,57 @@ def tg_import_file(message):
         bot.send_message(message.chat.id, f"❌ Не удалось применить выгрузку: {exc}")
 
 
+def tg_update_self(message):
+    """Обновляет сам плагин на месте:/settings, лоты и аренды не трогаются."""
+    chat_id = message.chat.id
+    try:
+        resp = requests.get(SELF_UPDATE_URL, timeout=30,
+                            headers={"User-Agent": "FPC-KOSellRent/" + VERSION})
+        resp.raise_for_status()
+        code = resp.text
+    except Exception as exc:  # noqa: BLE001
+        bot.send_message(chat_id, f"❌ Не удалось скачать обновление: {exc}")
+        return
+
+    if ("BIND_TO_PRE_INIT" not in code or f'UUID = "{UUID}"' not in code
+            or len(code) < 10000):
+        bot.send_message(chat_id, "❌ Скачанный файл не похож на KOSell Rent — обновление отменено.")
+        return
+    try:
+        compile(code, SELF_PATH, "exec")
+    except SyntaxError as exc:
+        bot.send_message(chat_id, f"❌ В новом файле ошибка синтаксиса: {exc} — обновление отменено.")
+        return
+
+    m = re.search(r'^VERSION\s*=\s*["\']([^"\']+)', code, re.M)
+    new_ver = m.group(1) if m else "?"
+    target = SELF_PATH
+    try:
+        tmp = target + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(code)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, target)
+    except Exception:  # noqa: BLE001 - APK может держать файл в assets только для чтения
+        logger.debug("TRACEBACK", exc_info=True)
+        target = os.path.join("plugins", os.path.basename(SELF_PATH))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        tmp = target + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(code)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, target)
+
+    logger.info(f"{LP} self-update {VERSION} -> {new_ver}: {target}")
+    bot.send_message(chat_id,
+                     f"✅ Плагин обновлён: <b>{VERSION}</b> → <b>{new_ver}</b>\n\n"
+                     "Настройки, лоты и аренды остались на месте.\n"
+                     "Перезапустите FPC: <code>/restart</code>",
+                     parse_mode="HTML")
+
+
 def init(cardinal: "Cardinal"):
     global tg, bot, cardinal_instance
     tg = cardinal.telegram
@@ -5984,6 +6039,7 @@ def init(cardinal: "Cardinal"):
         # Надёжный путь импорта: файл уже лежит в storage/plugins/kosell_rent/
         # (передан приложением через /api/plugins/import).
         tg.msg_handler(tg_import_file, commands=["kosload"])
+        tg.msg_handler(tg_update_self, commands=["kosupdate"])
 
         def _msg_filter(m):
             sd = tg.get_state(m.chat.id, m.from_user.id)

@@ -71,7 +71,9 @@ android {
         applicationId = "ru.cardinal.mobile"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
+        // Каждая сборка получает новый код — Android разрешает обновление
+        // поверх существующего приложения без удаления данных.
+        versionCode = (System.getenv("CARDINAL_VERSION_CODE") ?: "3").toInt()
         versionName = "1.1"
 
         // Python — нативная часть Chaquopy: собираем под современные телефоны.
