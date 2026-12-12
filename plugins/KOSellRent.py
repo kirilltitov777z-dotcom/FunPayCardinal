@@ -58,8 +58,14 @@ SETTINGS_PAGE = True
 logger = logging.getLogger("FPC.kosell_rent")
 LP = "[KOSellRent]"
 
-API_BASE = "https://www.kosell.store/api/v1"
-TIMEOUT = 25
+API_HOSTS = [
+    "https://www.kosell.store/api/v1",
+    "https://ru.kosell.store/api/v1",
+    "https://kosell.store/api/v1",
+]
+API_BASE = API_HOSTS[0]
+_WORKING_API_BASE = None
+TIMEOUT = 15
 
 PLUGIN_DIR = "storage/plugins/kosell_rent"
 os.makedirs(PLUGIN_DIR, exist_ok=True)
@@ -488,7 +494,9 @@ def _fmt_expires(value) -> str:
 
 class KOSellAPI:
     def __init__(self, api_key: str):
+        global _WORKING_API_BASE
         self.key = api_key
+        self.base = _WORKING_API_BASE or API_HOSTS[0]
         self.s = requests.Session()
         self.s.headers.update({
             "X-API-Key": api_key,
@@ -509,17 +517,25 @@ class KOSellAPI:
         self._calls.append(time.time())
 
     def _req(self, method, path, **kwargs):
+        global _WORKING_API_BASE
         kwargs.setdefault("timeout", TIMEOUT)
         retry_net = kwargs.pop("retry_net", True)
-        url = f"{API_BASE}{path}"
-        for attempt in range(3):
+        for attempt in range(4):
             self._throttle()
+            url = f"{self.base}{path}"
             try:
                 r = self.s.request(method, url, **kwargs)
             except requests.RequestException as e:
-                logger.warning(f"{LP} [API] {method} {path} net error (try {attempt+1}): {e}")
-                if attempt == 2 or not retry_net:
+                logger.warning(f"{LP} [API] {method} {path} net error ({self.base}, try {attempt+1}): {e}")
+                if not retry_net or attempt == 3:
                     return None
+                # сеть на этом домене не отвечает — пробуем следующий
+                try:
+                    idx = API_HOSTS.index(self.base)
+                except ValueError:
+                    idx = 0
+                self.base = API_HOSTS[(idx + 1) % len(API_HOSTS)]
+                logger.warning(f"{LP} [API] переключаюсь на {self.base}")
                 time.sleep(2)
                 continue
             if r.status_code == 429:
@@ -527,6 +543,7 @@ class KOSellAPI:
                 logger.warning(f"{LP} [API] 429 on {path}, wait {wait}s")
                 time.sleep(wait)
                 continue
+            _WORKING_API_BASE = self.base
             return r
         return None
 
