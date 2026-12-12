@@ -89,7 +89,7 @@ android {
             create("release") {
                 storeFile = file(storePath)
                 storePassword = System.getenv("CARDINAL_KEYSTORE_PASS") ?: ""
-                keyAlias = System.getenv("CARDINAL_KEY_ALIAS") ?: "cardinal"
+                keyAlias = System.getenv("CARDINAL_KEY_ALIAS") ?: "KOL"
                 keyPassword = System.getenv("CARDINAL_KEYSTORE_PASS") ?: ""
             }
         }

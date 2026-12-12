@@ -60,10 +60,10 @@ jobs:
           mkdir -p signing
           if [ ! -s signing/release.jks.b64 ]; then
             keytool -genkeypair \
-              -keystore release.jks -alias cardinal \
+              -keystore release.jks -alias KOL \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass cardinal -keypass cardinal \
-              -dname "CN=Cardinal Mobile, O=Cardinal" > /dev/null 2>&1
+              -storepass KOL -keypass KOL \
+              -dname "CN=KOL, O=KOL" > /dev/null 2>&1
             base64 -w0 release.jks > signing/release.jks.b64
             git config user.name "Cardinal CI"
             git config user.email "ci@users.noreply.github.com"
@@ -78,8 +78,8 @@ jobs:
         working-directory: android
         env:
           CARDINAL_KEYSTORE: ${{ github.workspace }}/release.jks
-          CARDINAL_KEYSTORE_PASS: cardinal
-          CARDINAL_KEY_ALIAS: cardinal
+          CARDINAL_KEYSTORE_PASS: KOL
+          CARDINAL_KEY_ALIAS: KOL
           CARDINAL_VERSION_CODE: ${{ github.run_number }}
         run: gradle :app:assembleRelease --no-daemon --stacktrace
 
@@ -114,3 +114,5 @@ jobs:
 # Пересборка: автопочинка дублей плагина на старте.
 
 # Пересборка: чистка кэша Chaquopy при смене versionCode.
+
+# Пересборка KOL: автоимпорт при старте + подпись alias KOL.

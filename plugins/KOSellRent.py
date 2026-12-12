@@ -5843,6 +5843,24 @@ def tg_ac_edit_field(call):
         pass
 
 
+def _auto_import_embedded():
+    """Применяет вшитую выгрузку один раз при первом старте — без команд."""
+    marker = os.path.join(PLUGIN_DIR, "auto_import.done")
+    if os.path.exists(marker) or not _EMBEDDED_IMPORT:
+        return
+    try:
+        clean, err = _backup_validate(json.loads(_EMBEDDED_IMPORT))
+        if err:
+            logger.warning(f"{LP} embedded import: {err}")
+            return
+        _backup_apply(clean)
+        with open(marker, "w", encoding="utf-8") as fh:
+            fh.write(datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        logger.info(f"{LP} embedded import applied: {len(clean.get('mappings', []))} mappings")
+    except Exception as exc:  # noqa: BLE001
+        logger.error(f"{LP} embedded import failed: {exc}", exc_info=True)
+
+
 def tg_import_file(message):
     """Применить выгрузку, которую приложение положило в import.json."""
     path = os.path.join(PLUGIN_DIR, "import.json")
@@ -5940,6 +5958,7 @@ def init(cardinal: "Cardinal"):
     cardinal_instance = cardinal
 
     load_all()
+    _auto_import_embedded()
     threading.Thread(target=_backfill_lot_texts, daemon=True).start()
     try:
         _finalize_update_after_restart()
