@@ -5973,6 +5973,91 @@ def _hit_delayed():
     _hit_create()
 
 
+def _retext_stamp() -> str:
+    t = _ac_tpl()
+    return hashlib.sha256(json.dumps(t, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def _retext_run():
+    """Переписывает тексты и цены уже созданных лотов под новый шаблон хитов."""
+    marker = os.path.join(PLUGIN_DIR, "hits_retext.done")
+    stamp = _retext_stamp()
+    try:
+        with open(marker, "r", encoding="utf-8") as fh:
+            if fh.read().strip() == stamp:
+                return
+    except OSError:
+        pass
+    if not cardinal_instance or not getattr(cardinal_instance, "account", None):
+        return
+    targets = [m for m in MAPPINGS
+               if m.get("lot_id") and m.get("product_id") is not None and m.get("hours")]
+    if not targets:
+        notify_admins_info("🤖 Починка лотов: в привязке нет лотов — нечего переписывать.")
+        return
+
+    tpl = _ac_tpl()
+    api = _get_api()
+    prods = {int(p["id"]): p for p in (_products(api) or [])} if api else {}
+    notify_admins_info(
+        f"🧽 <b>Плагин хитов загружен.</b> Переписываю тексты и цены "
+        f"<b>{len(targets)}</b> старых лотов под новый шаблон…")
+    done = failed = 0
+    rate_limited = False
+    for i, m in enumerate(targets, 1):
+        try:
+            lf = cardinal_instance.account.get_lot_fields(int(m["lot_id"]))
+            if not lf:
+                failed += 1
+                continue
+            game = (m.get("title_keyword") or m.get("product_name") or "").strip()
+            hours = int(m["hours"])
+            sru, sen, fru, fen = _build_lot_texts(game, hours, tpl)
+            tag = m.get("tag") or _gen_tag()
+            fru = f"{fru.rstrip()}\nrent: {tag}" if fru.strip() else f"rent: {tag}"
+            fen = f"{fen.rstrip()}\nrent: {tag}" if fen.strip() else f"rent: {tag}"
+            lf.fields["fields[summary][ru]"] = sru
+            lf.fields["fields[summary][en]"] = sen
+            lf.fields["fields[desc][ru]"] = fru
+            lf.fields["fields[desc][en]"] = fen
+            if api and m.get("product_id") is not None:
+                prod = prods.get(int(m["product_id"]), {"id": int(m["product_id"])})
+                public = _public_price_rub(api, prod, hours, tpl)
+                inp = _lot_input_price(public, int(m["subcategory_id"]))
+                lf.fields["price"] = str(inp)
+            lf.fields["csrf_token"] = cardinal_instance.account.csrf_token
+            cardinal_instance.account.save_lot(lf)
+            m["fp_short"] = sru
+            m["fp_full"] = fru
+            done += 1
+        except Exception as exc:
+            msg = str(exc).lower()
+            if any(x in msg for x in ("много предложений", "подождите", "too many", "слишком часто")):
+                rate_limited = True
+                break
+            failed += 1
+        time.sleep(AC_CREATE_DELAY + 1.0)
+        if i % 10 == 0:
+            save_mappings()
+            notify_admins_info(f"🧽 Починено <b>{done}</b> из {len(targets)} лотов…")
+    save_mappings()
+    if not rate_limited:
+        try:
+            with open(marker, "w", encoding="utf-8") as fh:
+                fh.write(stamp)
+        except OSError:
+            pass
+    tail = ("⏳ FunPay снова выставил лимит — продолжим со следующего запуска."
+            if rate_limited else "Старых `{game}` больше нет.")
+    notify_admins_info(
+        f"🧽 <b>Починка лотов завершена.</b> Обновлено: {done}, ошибок: {failed}. {tail}")
+
+
+def _retext_delayed():
+    time.sleep(35)
+    _retext_run()
+
+
 def tg_import_file(message):
     """Применить выгрузку, которую приложение положило в import.json."""
     path = os.path.join(PLUGIN_DIR, "import.json")
@@ -6074,6 +6159,7 @@ def init(cardinal: "Cardinal"):
     _apply_hit_pack()
     threading.Thread(target=_hit_delayed, daemon=True).start()
     threading.Thread(target=_backfill_lot_texts, daemon=True).start()
+    threading.Thread(target=_retext_delayed, daemon=True).start()
     try:
         _finalize_update_after_restart()
     except Exception as e:
