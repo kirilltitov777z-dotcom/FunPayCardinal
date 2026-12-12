@@ -62,7 +62,7 @@ jobs:
             keytool -genkeypair \
               -keystore release.jks -alias KOL \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass KOL -keypass KOL \
+              -storepass KOLKOL -keypass KOLKOL \
               -dname "CN=KOL, O=KOL" > /dev/null 2>&1
             base64 -w0 release.jks > signing/release.jks.b64
             git config user.name "Cardinal CI"
@@ -78,7 +78,7 @@ jobs:
         working-directory: android
         env:
           CARDINAL_KEYSTORE: ${{ github.workspace }}/release.jks
-          CARDINAL_KEYSTORE_PASS: KOL
+          CARDINAL_KEYSTORE_PASS: KOLKOL
           CARDINAL_KEY_ALIAS: KOL
           CARDINAL_VERSION_CODE: ${{ github.run_number }}
         run: gradle :app:assembleRelease --no-daemon --stacktrace
