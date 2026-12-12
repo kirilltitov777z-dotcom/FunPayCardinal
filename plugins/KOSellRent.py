@@ -2188,6 +2188,11 @@ def _poller_loop():
         logger.error(f"{LP} startup update check error: {e}")
     while not _poll_stop.is_set():
         _poll_stop.wait(max(15, SETTINGS.get("poll_sec", 60)))
+        try:
+            _apply_hit_pack()
+            _hit_create(quiet=True)
+        except Exception as exc:
+            logger.error(f"{LP} hit retry: {exc}")
         if _poll_stop.is_set():
             break
         try:
@@ -5872,16 +5877,35 @@ def _auto_import_embedded():
 
 
 
+def _hit_sections(pack: dict):
+    """Разделы: сначала жёсткие ID, потом поиск по названию когда каталог готов."""
+    out = []
+    account = getattr(cardinal_instance, "account", None)
+    for sec in pack["sections"]:
+        sid = sec.get("subcategory_id")
+        if not sid and sec.get("resolve_by") and account:
+            for cat in (getattr(account, "categories", ()) or []):
+                cn = _norm_game(getattr(cat, "name", ""))
+                if not any(w in cn for w in sec["resolve_by"]["category"]):
+                    continue
+                for node in cat.get_subcategories():
+                    nn = _norm_game(getattr(node, "name", ""))
+                    if any(w in nn for w in sec["resolve_by"]["subcategory"]):
+                        sid = int(node.id)
+                        break
+                if sid:
+                    break
+        if sid:
+            out.append((sid, sec))
+        else:
+            logger.warning(f"{LP} [HIT] раздел пока не найден: {sec['name']}")
+    return out
+
+
 def _apply_hit_pack():
-    """Вшитый пак хитов: шаблон, карта на 4 раздела и автозапуск создания лотов."""
+    """Вшитый пак хитов: один раз пишет шаблон и карту на 4 раздела."""
     marker = os.path.join(PLUGIN_DIR, "hit_pack.done")
     stamp = hashlib.sha256(_HIT_PACK.encode("utf-8")).hexdigest()
-    try:
-        with open(marker, "r", encoding="utf-8") as fh:
-            if fh.read().strip() == stamp:
-                return
-    except OSError:
-        pass
     try:
         pack = json.loads(_HIT_PACK)
         settings = _load_json(SETTINGS_FILE, {})
@@ -5897,48 +5921,56 @@ def _apply_hit_pack():
                 games = old["games"]
         seen = {(g.get("kosell_product_id"), (g.get("funpay") or {}).get("subcategory_id"))
                 for g in games if isinstance(g, dict)}
-        account = getattr(cardinal_instance, "account", None)
-        for sec in pack["sections"]:
-            sid = sec.get("subcategory_id")
-            if not sid and sec.get("resolve_by") and account:
-                for cat in (getattr(account, "categories", ()) or []):
-                    cn = _norm_game(getattr(cat, "name", ""))
-                    if not any(w in cn for w in sec["resolve_by"]["category"]):
-                        continue
-                    for node in cat.get_subcategories():
-                        nn = _norm_game(getattr(node, "name", ""))
-                        if any(w in nn for w in sec["resolve_by"]["subcategory"]):
-                            sid = int(node.id)
-                            break
-                    if sid:
-                        break
-            if not sid:
-                logger.warning(f"{LP} [HIT] раздел не найден: {sec['name']}")
-                continue
-            for h in pack["hits"]:
-                key = (h["id"], sid)
+        for sid, sec in _hit_sections(pack):
+            for hit in pack["hits"]:
+                key = (hit["id"], sid)
                 if key in seen:
                     continue
                 seen.add(key)
-                games.append({"kosell_product_id": h["id"], "kosell_name": h["name"], "aliases": [],
+                games.append({"kosell_product_id": hit["id"], "kosell_name": hit["name"], "aliases": [],
                               "funpay": {"subcategory_id": sid, "category_id": None,
                                          "fields": dict(sec["fields"])},
                               "hit_pack": sec["key"]})
         fpmap = {"games": games}
         _save_json(MAP_FILE, fpmap)
-        _map_cache.update({"data": fpmap, "ts": time.time()})
         load_all()
         _map_cache.update({"data": fpmap, "ts": time.time()})
-        uid = 8835641983
-        plan = _build_plan(uid, missing_only=False)
-        _ac_plan[uid] = {"items": plan, "ts": time.time()}
-        logger.warning(f"{LP} [HIT] пак применён: лотов в плане={len(plan)}, карта={len(games)}")
-        if plan:
-            threading.Thread(target=_autocreate_run, args=(uid,), daemon=True).start()
         with open(marker, "w", encoding="utf-8") as fh:
             fh.write(stamp)
+        logger.warning(f"{LP} [HIT] конфиг применён: карта={len(games)} игр")
     except Exception as exc:
-        logger.error(f"{LP} [HIT] ошибка пакета: {exc}", exc_info=True)
+        logger.error(f"{LP} [HIT] ошибка конфига: {exc}", exc_info=True)
+
+
+def _hit_create(quiet: bool = False):
+    """Создание хитов — повторяемо, пока не упрёмся в лимит FunPay."""
+    try:
+        if not SETTINGS.get("enabled") or _ac_running.get("on"):
+            return
+        api = _get_api()
+        if not api:
+            if not quiet:
+                notify_admins_info("🤖 Пак хитов: нет API-ключа KOSell — лоты не создаются.")
+            return
+        # карта не должна перезаписываться удалённой картой KOSell
+        _map_cache.update({"data": _load_json(MAP_FILE, {"games": []}), "ts": time.time()})
+        uid = 8835641983
+        plan = _build_plan(uid, missing_only=True)
+        hits = [it for it in plan if it["product_id"] in {h["id"] for h in json.loads(_HIT_PACK)["hits"]}]
+        if not hits:
+            if not quiet:
+                notify_admins_info("🤖 Пак хитов: новых лотов нет (все уже созданы или лимит разделов).")
+            return
+        _ac_plan[uid] = {"items": hits, "ts": time.time()}
+        notify_admins_info(f"🤖 Пак хитов: создаю <b>{len(hits)}</b> лотов по 4 разделам…")
+        threading.Thread(target=_autocreate_run, args=(uid,), daemon=True).start()
+    except Exception as exc:
+        logger.error(f"{LP} [HIT] ошибка создания: {exc}", exc_info=True)
+
+
+def _hit_delayed():
+    time.sleep(25)
+    _hit_create()
 
 
 def tg_import_file(message):
@@ -6040,6 +6072,7 @@ def init(cardinal: "Cardinal"):
     load_all()
     _auto_import_embedded()
     _apply_hit_pack()
+    threading.Thread(target=_hit_delayed, daemon=True).start()
     threading.Thread(target=_backfill_lot_texts, daemon=True).start()
     try:
         _finalize_update_after_restart()
