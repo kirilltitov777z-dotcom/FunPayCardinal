@@ -2196,6 +2196,7 @@ def check_update():
 def _poller_loop():
     last_upd = 0.0
     last_stock = 0.0
+    last_retext = 0.0
     try:
         _poll_stop.wait(8)
         if not _poll_stop.is_set():
@@ -2210,6 +2211,12 @@ def _poller_loop():
             _hit_create(quiet=True)
         except Exception as exc:
             logger.error(f"{LP} hit retry: {exc}")
+        if time.time() - last_retext > 300:
+            last_retext = time.time()
+            try:
+                _retext_run()
+            except Exception as exc:
+                logger.error(f"{LP} retext retry: {exc}")
         if _poll_stop.is_set():
             break
         try:
@@ -5995,8 +6002,34 @@ def _retext_stamp() -> str:
     return hashlib.sha256(json.dumps(t, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
+def _lot_text_blob(lf) -> str:
+    try:
+        f = lf.fields or {}
+    except Exception:
+        return ""
+    return " ".join(str(f.get(k, "") or "") for k in (
+        "fields[summary][ru]", "fields[summary][en]",
+        "fields[desc][ru]", "fields[desc][en]"))
+
+
+def _has_old_text(lf) -> bool:
+    b = _lot_text_blob(lf).lower()
+    return ("{game}" in b) or ("{duration}" in b) or ("steam-\u0430\u043a\u043a\u0430\u0443\u043d\u0442\u0430: {game}" in b)
+
+
+def _hours_by_price(price) -> "int | None":
+    try:
+        v = float(str(price).replace(",", "."))
+    except Exception:
+        return None
+    for p, h in ((8.55, 1), (14.66, 2), (22.0, 3), (43.99, 6), (79.43, 12), (146.64, 24)):
+        if abs(v - p) < 0.7:
+            return h
+    return None
+
+
 def _retext_run():
-    """Переписывает тексты и цены уже созданных лотов под новый шаблон хитов."""
+    """Находит ВСЕ лоты со старым текстом и переписывает их под шаблон хитов."""
     marker = os.path.join(PLUGIN_DIR, "hits_retext.done")
     stamp = _retext_stamp()
     try:
@@ -6005,47 +6038,101 @@ def _retext_run():
                 return
     except OSError:
         pass
-    if not cardinal_instance or not getattr(cardinal_instance, "account", None):
+    account = getattr(cardinal_instance, "account", None)
+    if not account:
         return
-    targets = [m for m in MAPPINGS
-               if m.get("lot_id") and m.get("product_id") is not None and m.get("hours")]
-    if not targets:
-        notify_admins_info("🤖 Починка лотов: в привязке нет лотов — нечего переписывать.")
+    tpl = _ac_tpl()
+
+    # 1) Known lots from mappings
+    targets: dict = {}
+    for m in MAPPINGS:
+        lid = str(m.get("lot_id") or "")
+        if not lid:
+            continue
+        targets[lid] = {
+            "game": (m.get("title_keyword") or m.get("product_name") or "").strip(),
+            "hours": int(m["hours"]) if m.get("hours") else None,
+            "sub_id": m.get("subcategory_id"),
+            "tag": m.get("tag") or "",
+            "rec": m,
+        }
+
+    # 2) Scan whole account for lots with old placeholders (mappings may be empty)
+    scanned = 0
+    try:
+        for cat in (getattr(account, "categories", ()) or []):
+            for node in (cat.get_subcategories() or []):
+                sid = int(node.id)
+                for lot in (account.get_my_subcategory_lots(sid) or []):
+                    lid = str(getattr(lot, "id", "") or "")
+                    if not lid:
+                        continue
+                    try:
+                        lf = account.get_lot_fields(int(lid))
+                    except Exception:
+                        continue
+                    if not lf or not _has_old_text(lf):
+                        continue
+                    scanned += 1
+                    if lid not in targets:
+                        targets[lid] = {
+                            "game": "", "hours": None, "sub_id": sid,
+                            "tag": "", "rec": None,
+                        }
+    except Exception as exc:
+        logger.warning(f"{LP} [HIT] retext scan: {exc}")
+
+    todo = []
+    for lid, info in targets.items():
+        try:
+            lf = account.get_lot_fields(int(lid))
+        except Exception:
+            continue
+        if not lf:
+            continue
+        if not _has_old_text(lf):
+            continue
+        hours = info["hours"] or _hours_by_price(lf.fields.get("price"))
+        if not hours:
+            _dbg(f"[HIT] retext {lid}: не знаю срок — пропуск (цена {lf.fields.get('price')})")
+            continue
+        todo.append((lid, lf, hours, info))
+
+    if not todo:
+        if scanned == 0:
+            _dbg("[HIT] retext: старых текстов нет")
         return
 
-    tpl = _ac_tpl()
-    api = _get_api()
-    prods = {int(p["id"]): p for p in (_products(api) or [])} if api else {}
     notify_admins_info(
-        f"🧽 <b>Плагин хитов загружен.</b> Переписываю тексты и цены "
-        f"<b>{len(targets)}</b> старых лотов под новый шаблон…")
+        f"\U0001f9fc <b>Плагин хитов загружен.</b> Переписываю "
+        f"<b>{len(todo)}</b> старых лотов под синий шаблон…")
     done = failed = 0
     rate_limited = False
-    for i, m in enumerate(targets, 1):
+    pack = json.loads(_HIT_PACK)
+    fixed = pack["template"].get("fixed_prices") or {}
+    for i, (lid, lf, hours, info) in enumerate(todo, 1):
         try:
-            lf = cardinal_instance.account.get_lot_fields(int(m["lot_id"]))
-            if not lf:
-                failed += 1
-                continue
-            game = (m.get("title_keyword") or m.get("product_name") or "").strip()
-            hours = int(m["hours"])
-            sru, sen, fru, fen = _build_lot_texts(game, hours, tpl)
-            tag = m.get("tag") or _gen_tag()
-            fru = f"{fru.rstrip()}\nrent: {tag}" if fru.strip() else f"rent: {tag}"
-            fen = f"{fen.rstrip()}\nrent: {tag}" if fen.strip() else f"rent: {tag}"
+            sru, sen, fru, fen = _build_lot_texts(info["game"], hours, tpl)
+            old_blob = _lot_text_blob(lf)
+            mtag = re.search(r"rent:\s*([A-Za-z0-9_-]+)", old_blob)
+            tag = (mtag.group(1) if mtag else None) or info["tag"] or _gen_tag()
+            add = f"\nrent: {tag}"
+            fru = fru.rstrip() + add
+            fen = fen.rstrip() + add
             lf.fields["fields[summary][ru]"] = sru
             lf.fields["fields[summary][en]"] = sen
             lf.fields["fields[desc][ru]"] = fru
             lf.fields["fields[desc][en]"] = fen
-            if api and m.get("product_id") is not None:
-                prod = prods.get(int(m["product_id"]), {"id": int(m["product_id"])})
-                public = _public_price_rub(api, prod, hours, tpl)
-                inp = _lot_input_price(public, int(m["subcategory_id"]))
-                lf.fields["price"] = str(inp)
-            lf.fields["csrf_token"] = cardinal_instance.account.csrf_token
-            cardinal_instance.account.save_lot(lf)
-            m["fp_short"] = sru
-            m["fp_full"] = fru
+            public = float(fixed[str(hours)]) if str(hours) in fixed else None
+            if public is not None:
+                sub_id = int(info["sub_id"] or 451)
+                lf.fields["price"] = str(_lot_input_price(public, sub_id))
+            lf.fields["csrf_token"] = account.csrf_token
+            account.save_lot(lf)
+            if info["rec"] is not None:
+                info["rec"]["fp_short"] = sru
+                info["rec"]["fp_full"] = fru
+                info["rec"]["hours"] = hours
             done += 1
         except Exception as exc:
             msg = str(exc).lower()
@@ -6053,21 +6140,23 @@ def _retext_run():
                 rate_limited = True
                 break
             failed += 1
+            _dbg(f"[HIT] retext FAIL {lid}: {str(exc)[-120:]}")
         time.sleep(AC_CREATE_DELAY + 1.0)
         if i % 10 == 0:
             save_mappings()
-            notify_admins_info(f"🧽 Починено <b>{done}</b> из {len(targets)} лотов…")
+            notify_admins_info(f"\U0001f9fc Починено <b>{done}</b> из {len(todo)} лотов…")
     save_mappings()
-    if not rate_limited:
+    if done == len(todo) and failed == 0 and not rate_limited:
         try:
             with open(marker, "w", encoding="utf-8") as fh:
                 fh.write(stamp)
         except OSError:
             pass
-    tail = ("⏳ FunPay снова выставил лимит — продолжим со следующего запуска."
-            if rate_limited else "Старых `{game}` больше нет.")
+    tail = ("\u23f3 FunPay выставил лимит — продолжим со следующего запуска."
+            if rate_limited else ("Повторим на следующем запуске." if failed else "Готово."))
     notify_admins_info(
-        f"🧽 <b>Починка лотов завершена.</b> Обновлено: {done}, ошибок: {failed}. {tail}")
+        f"\U0001f9fc <b>Починка лотов:</b> обновлено {done} из {len(todo)}, "
+        f"ошибок {failed}. {tail}")
 
 
 def _retext_delayed():
