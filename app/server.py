@@ -86,13 +86,23 @@ class AppContext:
         Настройки, лоты и аренды лежат в отдельных файлах и не трогаются.
         """
         import re
+        import base64
         here = os.path.dirname(os.path.abspath(__file__))
         candidates = [
             os.path.join(self.cwd, "plugins", "KOSellRent.py"),
             os.path.abspath(os.path.join(here, "..", "plugins", "KOSellRent.py")),
         ]
         code = None
-        for path in candidates:
+        # В APK(original) исходник плагина лежит в байткоде — берём его из
+        # вшитого модуля. Это перебивает старый файл, загруженный вручную.
+        try:
+            from . import kosell_bundle
+            code = base64.b64decode(kosell_bundle.SOURCE).decode("utf-8")
+        except Exception:  # noqa: BLE001
+            code = None
+        if not code or "BIND_TO_PRE_INIT" not in code or "kosload" not in code:
+            code = None
+        for path in (candidates if code is None else []):
             if not os.path.isfile(path):
                 continue
             try:
