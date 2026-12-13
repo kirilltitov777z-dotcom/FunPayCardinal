@@ -2259,9 +2259,25 @@ def _back_btn(cb):
     return B("◀️ Назад", callback_data=cb)
 
 
+def _fix_ph(text):
+    """Приводит старые плейсхолдеры {game}/{duration} к KOSGAME/KOSTIME."""
+    if not isinstance(text, str):
+        return text
+    for a, b in (("{game}", PH_GAME), ("{GAME}", PH_GAME), ("{Game}", PH_GAME),
+                 ("{duration}", PH_TIME), ("{DURATION}", PH_TIME), ("{Duration}", PH_TIME),
+                 ("{game_name}", PH_GAME), ("{hours}", PH_TIME), ("{time}", PH_TIME)):
+        text = text.replace(a, b)
+    return text
+
+
 def _ac_tpl() -> dict:
     t = SETTINGS.get("ac_template")
-    return t if isinstance(t, dict) else {}
+    if not isinstance(t, dict):
+        return {}
+    for k in ("summary_ru", "summary_en", "desc_ru", "desc_en"):
+        if k in t:
+            t[k] = _fix_ph(t[k])
+    return t
 
 
 def _ac_has_template() -> bool:
@@ -2313,7 +2329,7 @@ def _apply_placeholders(text: str, game_name: str, hours: int, lang: str = "ru")
         return text
     t = _format_kostime(hours, lang)
     g = game_name or ""
-    out = text
+    out = _fix_ph(text)
     for ph in (PH_TIME, "kostime"):
         out = re.sub(re.escape(ph), t, out, flags=re.I)
     for ph in (PH_GAME, "kosgame"):
