@@ -6028,19 +6028,6 @@ def _hours_by_price(price) -> "int | None":
     return None
 
 
-def _ensure_account():
-    """Инициализирует аккаунт FunPay перед работой с лотами."""
-    acc = getattr(cardinal_instance, "account", None)
-    if not acc:
-        return None
-    try:
-        acc.get()
-    except Exception as exc:
-        _dbg(f"[ACCOUNT] не готов: {str(exc)[:110]}")
-        return None
-    return acc
-
-
 def _retext_run():
     """Находит ВСЕ лоты со старым текстом и переписывает их под шаблон хитов."""
     marker = os.path.join(PLUGIN_DIR, "hits_retext.done")
@@ -6051,7 +6038,7 @@ def _retext_run():
                 return
     except OSError:
         pass
-    account = _ensure_account()
+    account = getattr(cardinal_instance, "account", None)
     if not account:
         return
     tpl = _ac_tpl()
