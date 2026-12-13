@@ -3062,6 +3062,11 @@ def _create_one_lot(subcat_id: int, subcat_obj, map_fields: dict, summary_ru: st
     last_err = ""
     attempt = 0
     while attempt < 6:
+        if not _ensure_account():
+            _dbg(f"sub={subcat_id}: аккаунт не готов, жду (попытка {attempt + 1})")
+            time.sleep(3 + attempt * 3)
+            attempt += 1
+            continue
         nf["csrf_token"] = account.csrf_token
         lf = LotFields(0, dict(nf), subcat_obj, account.currency)
         try:
@@ -3192,6 +3197,10 @@ def _autocreate_run(user_id: int, chat_id=None, mid=None):
     err_samples: dict = {}
     try:
         plan = (_ac_plan.get(user_id) or {}).get("items") or []
+        if plan and not _ensure_account():
+            _dbg("_autocreate_run: аккаунт FunPay не инициализирован — прогон отложен")
+            notify_admins_info("\u23f3 Аккаунт FunPay не подключён — создание лотов отложено, попробую снова.")
+            return
         total = len(plan)
         cap = int(SETTINGS.get("ac_subcat_cap", 15) or 15)
         existing_lots = {str(m.get("lot_id")) for m in MAPPINGS if m.get("lot_id")}
@@ -3302,7 +3311,10 @@ def _autocreate_run(user_id: int, chat_id=None, mid=None):
 
 
 def _reprice_run(user_id: int, chat_id=None, mid=None):
-    account = cardinal_instance.account
+    account = _ensure_account()
+    if not account:
+        _dbg("reprice: аккаунт не инициализирован — пропуск")
+        return
     api = _get_api()
     tpl = _ac_tpl()
     prods_by_id = {int(p["id"]): p for p in (_products(api) or [])}
@@ -6079,6 +6091,26 @@ def _rec_game_name(rec) -> str:
     return ""
 
 
+def _ensure_account():
+    """Гарантирует, что аккаунт FunPay инициализирован (Account.get()).
+    Без этого любой save_lot падает с AccountNotInitiatedError."""
+    acc = getattr(cardinal_instance, "account", None)
+    if not acc:
+        return None
+    try:
+        if getattr(acc, "is_initiated", False):
+            return acc
+    except Exception:
+        pass
+    try:
+        acc.get()
+        _dbg("[ACCOUNT] get() выполнен — аккаунт готов")
+        return acc
+    except Exception as exc:
+        _dbg(f"[ACCOUNT] get() не прошёл: {str(exc)[:120]}")
+        return None
+
+
 def _retext_resolve_game(lf, blob: str) -> str:
     """Достаёт название игры по метке rent: TAG или по старому заголовку лота."""
     m = _match_by_tag(blob)
@@ -6112,8 +6144,9 @@ def _retext_run():
                 return
     except OSError:
         pass
-    account = getattr(cardinal_instance, "account", None)
+    account = _ensure_account()
     if not account:
+        _dbg("[HIT] retext отложен: аккаунт FunPay не инициализирован")
         return
     tpl = _ac_tpl()
 
