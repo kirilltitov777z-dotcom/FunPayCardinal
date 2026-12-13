@@ -6015,7 +6015,8 @@ def _hit_delayed():
 
 def _retext_stamp() -> str:
     t = _ac_tpl()
-    return hashlib.sha256(json.dumps(t, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    raw = "rev3|" + json.dumps(t, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _lot_text_blob(lf) -> str:
@@ -6033,7 +6034,7 @@ def _has_old_text(lf) -> bool:
     return ("{game}" in b) or ("{duration}" in b) or ("steam-\u0430\u043a\u043a\u0430\u0443\u043d\u0442\u0430: {game}" in b)
 
 
-def _hours_by_price(price) -> "int | None":
+def _hours_by_price(price, sub_id=None) -> "int | None":
     try:
         v = float(str(price).replace(",", "."))
     except Exception:
@@ -6041,8 +6042,65 @@ def _hours_by_price(price) -> "int | None":
     for p, h in ((8.55, 1), (14.66, 2), (22.0, 3), (43.99, 6), (79.43, 12), (146.64, 24)):
         if abs(v - p) < 0.7:
             return h
+    try:
+        fixed = (json.loads(_HIT_PACK).get("template") or {}).get("fixed_prices") or {}
+        best, best_d = None, 1e9
+        for k, pub in fixed.items():
+            try:
+                inp = float(_lot_input_price(float(pub), int(sub_id or 451)))
+            except Exception:
+                continue
+            d = abs(v - inp)
+            if d < best_d:
+                best, best_d = int(k), d
+        if best is not None and best_d < 0.9:
+            return best
+    except Exception:
+        pass
     return None
 
+
+_RETEXT_JUNK = {
+    "автовыдача", "instant", "steam",
+    "rental", "rent", "аренда", "аренды",
+    "аккаунта", "аккаунт",
+    "account", "auto", "delivery", "fast",
+}
+
+
+def _rec_game_name(rec) -> str:
+    """Название игры из записи привязки."""
+    if not isinstance(rec, dict):
+        return ""
+    for k in ("title_keyword", "product_name", "game_name", "kosell_name", "name"):
+        v = str(rec.get(k) or "").strip()
+        if v and "{" not in v:
+            return v
+    return ""
+
+
+def _retext_resolve_game(lf, blob: str) -> str:
+    """Достаёт название игры по метке rent: TAG или по старому заголовку лота."""
+    m = _match_by_tag(blob)
+    if m:
+        g = _rec_game_name(m)
+        if g:
+            return g
+    try:
+        title = str((lf.fields or {}).get("fields[summary][ru]", "") or "")
+    except Exception:
+        title = ""
+    if not title or "{" in title:
+        return ""
+    t = re.sub(r"\d+\s*(?:\u0447\u0430\u0441\u043e\u0432|\u0447\u0430\u0441\u0430|\u0447\u0430\u0441|\u0447"
+               r"|\u0434\u043d\u0435\u0439|\u0434\u043d\u044f|\u0434\u0435\u043d\u044c|\u0434\u043d"
+               r"|\u043c\u0435\u0441\u044f\u0446\u0435\u0432|\u043c\u0435\u0441\u044f\u0446\u0430|\u043c\u0435\u0441\u044f\u0446"
+               r"|months|month|days|day)\.?", " ", title, flags=re.I)
+    t = re.sub(r"[^\w\s'&:.]", " ", t, flags=re.U)
+    words = [w for w in re.split(r"[\s:]+", t)
+             if w and w.lower().strip(".,-") not in _RETEXT_JUNK]
+    g = " ".join(words).strip(" .-")
+    return g if len(g) >= 2 else ""
 
 def _retext_run():
     """Находит ВСЕ лоты со старым текстом и переписывает их под шаблон хитов."""
@@ -6066,7 +6124,7 @@ def _retext_run():
         if not lid:
             continue
         targets[lid] = {
-            "game": (m.get("title_keyword") or m.get("product_name") or "").strip(),
+            "game": _rec_game_name(m),
             "hours": int(m["hours"]) if m.get("hours") else None,
             "sub_id": m.get("subcategory_id"),
             "tag": m.get("tag") or "",
@@ -6099,6 +6157,7 @@ def _retext_run():
         logger.warning(f"{LP} [HIT] retext scan: {exc}")
 
     todo = []
+    orphans = []
     for lid, info in targets.items():
         try:
             lf = account.get_lot_fields(int(lid))
@@ -6108,7 +6167,23 @@ def _retext_run():
             continue
         if not _has_old_text(lf):
             continue
-        hours = info["hours"] or _hours_by_price(lf.fields.get("price"))
+        blob = _lot_text_blob(lf)
+        info = dict(info)
+        game = (info["game"] or _retext_resolve_game(lf, blob)).strip()
+        if not game:
+            rec = _match_by_tag(blob)
+            if rec is not None:
+                info["rec"] = rec
+                info["hours"] = info["hours"] or rec.get("hours")
+                info["sub_id"] = info["sub_id"] or rec.get("subcategory_id")
+                info["tag"] = rec.get("tag") or ""
+                game = _rec_game_name(rec)
+        if not game:
+            orphans.append(lid)
+            _dbg(f"[HIT] retext {lid}: игру не определить — лот пересоздам")
+            continue
+        info["game"] = game
+        hours = info["hours"] or _hours_by_price(lf.fields.get("price"), info["sub_id"])
         if not hours:
             _dbg(f"[HIT] retext {lid}: не знаю срок — пропуск (цена {lf.fields.get('price')})")
             continue
@@ -6149,6 +6224,7 @@ def _retext_run():
                 info["rec"]["fp_short"] = sru
                 info["rec"]["fp_full"] = fru
                 info["rec"]["hours"] = hours
+                info["rec"]["lot_id"] = lid
             done += 1
         except Exception as exc:
             msg = str(exc).lower()
@@ -6162,7 +6238,27 @@ def _retext_run():
             save_mappings()
             notify_admins_info(f"\U0001f9fc Починено <b>{done}</b> из {len(todo)} лотов…")
     save_mappings()
-    if done == len(todo) and failed == 0 and not rate_limited:
+    dropped = 0
+    if orphans:
+        for lid in orphans[:40]:
+            try:
+                account.delete_lot(int(lid))
+                dropped += 1
+                time.sleep(AC_CREATE_DELAY + 1.0)
+            except Exception as exc:
+                msg = str(exc).lower()
+                if any(x in msg for x in ("много предложений", "подождите", "too many", "слишком часто")):
+                    break
+                _dbg(f"[HIT] delete {lid} FAIL: {str(exc)[-120:]}")
+        if dropped:
+            notify_admins_info(
+                f"\U0001f9fc Удалено <b>{dropped}</b> лотов с пустым текстом — "
+                f"создаю их заново с настоящими названиями игр.")
+            try:
+                _hit_create(quiet=True)
+            except Exception as exc:
+                logger.error(f"{LP} [HIT] recreate after drop: {exc}")
+    if failed == 0 and not rate_limited:
         try:
             with open(marker, "w", encoding="utf-8") as fh:
                 fh.write(stamp)
@@ -6172,7 +6268,7 @@ def _retext_run():
             if rate_limited else ("Повторим на следующем запуске." if failed else "Готово."))
     notify_admins_info(
         f"\U0001f9fc <b>Починка лотов:</b> обновлено {done} из {len(todo)}, "
-        f"ошибок {failed}. {tail}")
+        f"удалено и пересоздано {dropped}, ошибок {failed}. {tail}")
 
 
 def _retext_delayed():
